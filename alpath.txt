@@ -1,0 +1,1 @@
+﻿C:\Users\12glitch13\Desktop\reVC Native iOS Port\reVC-iOS\vendor\openal-soft\include\AL\al.h

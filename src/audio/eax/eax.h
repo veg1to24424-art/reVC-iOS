@@ -50,7 +50,11 @@ extern "C" {
 
 
 #else // AUDIO_OAL
+#ifdef IOS
+	#include <OpenAL/al.h>
+#else
 	#include <AL/al.h>
+#endif
 	#include <string.h>
 
 	#ifndef GUID_DEFINED

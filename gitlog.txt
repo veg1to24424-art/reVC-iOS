@@ -1,0 +1,15 @@
+﻿2897d0c5 Write clean UTF-8 LF librw-ios.patch with CMake and OpenGLES3 fixes
+79eadd37 Combine CMakeLists and OpenGLES3 fixes in librw-ios.patch
+29613d35 Fix Info.plist.in path for iOS bundle generation
+3efabc4e Fix CMake find_library root path restriction for iOS mpg123
+17421b9e Generate valid librw iOS patch and guard apply step
+40169cba Build static arm64 mpg123, apply librw patch, and keep only iOS workflow
+6b21e03e Add native iOS arm64 GLES3 port and GitHub Actions workflow
+a26fff4a SDL2: drain event queue every frame + relative mouse mode during gameplay (#49)
+d4d588a1 Replace C++23-only #elifndef with portable #elif !defined(ANDROID) (#47)
+041c8476 fix: upgrade bundled premake5 binaries (#45)
+a03a68de Add first-class macOS build and launch support (#42)
+ed6c611e fix missing "Lists.h" include (#41)
+1e41b490 Update Nintendo Switch Support + CI Workflow (#39)
+be436f68 Make LICENSE.md valid on its own terms: fill the copyright, point at a real branch (#38)
+3e2aec9d Proposal: license this repository under MIT-PoU (MIT + proof-of-usage) (#37)

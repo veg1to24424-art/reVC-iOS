@@ -1,0 +1,39 @@
+﻿
+build-ios	Build reVC (Release, unsigned)	2026-12-05T02:10:40.3290080Z 
+/Users/runner/work/reVC-iOS/reVC-iOS/src/skel/crossplatform.h:78:5: error: unknown type name 'GLFWwindow'
+build-ios	Build reVC (Release, unsigned)	2026-12-05T02:10:40.3697440Z 
+/Users/runner/work/reVC-iOS/reVC-iOS/src/skel/crossplatform.h:80:5: error: unknown type name 'RwBool'
+build-ios	Build reVC (Release, unsigned)	2026-12-05T02:10:40.4003370Z 
+/Users/runner/work/reVC-iOS/reVC-iOS/src/skel/crossplatform.h:81:5: error: unknown type name 'RwV2d'
+build-ios	Build reVC (Release, unsigned)	2026-12-05T02:10:40.4014750Z 
+/Users/runner/work/reVC-iOS/reVC-iOS/src/skel/crossplatform.h:84:5: error: unknown type name 'RwInt8'
+build-ios	Build reVC (Release, unsigned)	2026-12-05T02:10:40.4016310Z 
+/Users/runner/work/reVC-iOS/reVC-iOS/src/skel/crossplatform.h:85:5: error: unknown type name 'RwInt8'
+build-ios	Build reVC (Release, unsigned)	2026-12-05T02:10:40.4018110Z 
+/Users/runner/work/reVC-iOS/reVC-iOS/src/skel/crossplatform.h:91:17: error: unknown type name 'RwInt32'
+build-ios	Build reVC (Release, unsigned)	2026-12-05T02:10:40.4020390Z 
+/Users/runner/work/reVC-iOS/reVC-iOS/src/skel/crossplatform.h:112:8: error: unknown type name 'RwUInt32'
+build-ios	Build reVC (Release, unsigned)	2026-12-05T02:10:40.4022030Z 
+/Users/runner/work/reVC-iOS/reVC-iOS/src/skel/crossplatform.h:114:1: error: unknown type name 'RwBool'
+build-ios	Build reVC (Release, unsigned)	2026-12-05T02:10:40.4023730Z 
+/Users/runner/work/reVC-iOS/reVC-iOS/src/skel/crossplatform.h:134:5: error: unknown type name 'RwUInt16'
+build-ios	Build reVC (Release, unsigned)	2026-12-05T02:10:40.4025260Z 
+/Users/runner/work/reVC-iOS/reVC-iOS/src/skel/crossplatform.h:135:5: error: unknown type name 'RwUInt16'
+build-ios	Build reVC (Release, unsigned)	2026-12-05T02:10:40.4026820Z 
+/Users/runner/work/reVC-iOS/reVC-iOS/src/skel/crossplatform.h:136:5: error: unknown type name 'RwUInt16'
+build-ios	Build reVC (Release, unsigned)	2026-12-05T02:10:40.4028490Z 
+/Users/runner/work/reVC-iOS/reVC-iOS/src/skel/crossplatform.h:137:5: error: unknown type name 'RwUInt16'
+build-ios	Build reVC (Release, unsigned)	2026-12-05T02:10:40.4030390Z 
+/Users/runner/work/reVC-iOS/reVC-iOS/src/skel/crossplatform.h:138:5: error: unknown type name 'RwUInt16'
+build-ios	Build reVC (Release, unsigned)	2026-12-05T02:10:40.4032140Z 
+/Users/runner/work/reVC-iOS/reVC-iOS/src/skel/crossplatform.h:139:5: error: unknown type name 'RwUInt16'
+build-ios	Build reVC (Release, unsigned)	2026-12-05T02:10:40.4033800Z 
+/Users/runner/work/reVC-iOS/reVC-iOS/src/skel/crossplatform.h:140:5: error: unknown type name 'RwUInt16'
+build-ios	Build reVC (Release, unsigned)	2026-12-05T02:10:40.4035420Z 
+/Users/runner/work/reVC-iOS/reVC-iOS/src/skel/crossplatform.h:141:5: error: unknown type name 'RwUInt16'
+build-ios	Build reVC (Release, unsigned)	2026-12-05T02:10:40.4239620Z 
+/Users/runner/work/reVC-iOS/reVC-iOS/src/audio/oal/stream.h:5:10: fatal error: 'AL/al.h' file not found
+build-ios	Build reVC (Release, unsigned)	2026-12-05T02:10:40.4424560Z /Users/runner/work/reVC-iOS/reVC-iOS/src/audio/eax/eax.h:53:11: 
+fatal error: 'AL/al.h' file not found
+
+

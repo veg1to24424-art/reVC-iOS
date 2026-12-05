@@ -6,6 +6,12 @@
 #include <time.h>
 #include <limits.h>
 
+// RenderWare core types (RwBool, RwV2d, RwInt8, RwUInt32, ...) are used all
+// over this header, so pull them in explicitly. Desktop builds happened to get
+// these through an earlier platform.h include, but src/skel/ios.mm includes
+// crossplatform.h first (before platform.h) and failed with "unknown type name".
+#include "rwcore.h"
+
 #ifdef LIBRW_SDL2
 #include <SDL.h>
 #endif
@@ -74,6 +80,10 @@ typedef struct
 {
 #if defined(LIBRW_SDL2)
     SDL_Window* window;
+#elif defined(IOS)
+    // iOS keeps librw's GL3 renderer but drives it from a CAEAGLLayer in
+    // src/skel/ios.mm instead of GLFW/SDL, so the window handle is opaque.
+    void*       window;
 #else
     GLFWwindow* window;
 #endif

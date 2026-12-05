@@ -2,7 +2,11 @@
 #define __GTA_STREAM_H__
 
 #ifdef AUDIO_OAL
+#ifdef IOS
+#include <OpenAL/al.h>
+#else
 #include <AL/al.h>
+#endif
 #include "crossplatform.h"
 
 #define NUM_STREAMBUFFERS 8
