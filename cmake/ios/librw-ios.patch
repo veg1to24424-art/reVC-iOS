@@ -1,5 +1,5 @@
 diff --git a/src/CMakeLists.txt b/src/CMakeLists.txt
-index eb78359..e92e972 100644
+index eb78359..da8d068 100644
 --- a/src/CMakeLists.txt
 +++ b/src/CMakeLists.txt
 @@ -149,29 +149,36 @@ set_target_properties(librw
@@ -58,22 +58,33 @@ index eb78359..e92e972 100644
          find_package(OpenGL)
          if(TARGET OpenGL::OpenGL)
 diff --git a/src/gl/gl3device.cpp b/src/gl/gl3device.cpp
-index 6a4c8dd..46ae0f9 100644
+index 6a4c8dd..73c319d 100644
 --- a/src/gl/gl3device.cpp
 +++ b/src/gl/gl3device.cpp
-@@ -1244,7 +1244,10 @@ getFramebufferRect(Raster *frameBuffer)
+@@ -3,6 +3,10 @@
+ #include <string.h>
+ #include <assert.h>
+ 
++#if defined(__APPLE__)
++#include <TargetConditionals.h>
++#endif
++
+ #include "../rwbase.h"
+ #include "../rwerror.h"
+ #include "../rwplg.h"
+@@ -1244,7 +1248,10 @@ getFramebufferRect(Raster *frameBuffer)
  	Rect r;
  	Raster *fb = frameBuffer->parent;
  	if(fb->type == Raster::CAMERA){
 -#ifdef LIBRW_SDL2
 +#if defined(__APPLE__) && TARGET_OS_IPHONE
-+		r.w = glGlobals.width;
-+		r.h = glGlobals.height;
++		r.w = glGlobals.winWidth;
++		r.h = glGlobals.winHeight;
 +#elif defined(LIBRW_SDL2)
  		SDL_GetWindowSize(glGlobals.window, &r.w, &r.h);
  #else
  		glfwGetFramebufferSize(glGlobals.window, &r.w, &r.h);
-@@ -1406,7 +1409,12 @@ showRaster(Raster *raster, uint32 flags)
+@@ -1406,7 +1413,12 @@ showRaster(Raster *raster, uint32 flags)
  //	glViewport(raster->offsetX, raster->offsetY,
  //		raster->width, raster->height);
  
@@ -87,8 +98,191 @@ index 6a4c8dd..46ae0f9 100644
  	if(flags & Raster::FLIPWAITVSYNCH)
  		SDL_GL_SetSwapInterval(1);
  	else
+@@ -1603,6 +1615,68 @@ stopSDL2(void)
+ 	SDL_DestroyWindow(glGlobals.window);
+ 	return 1;
+ }
++#elif defined(__APPLE__) && TARGET_OS_IPHONE
++
++/*
++ * iOS: there is no desktop GLFW/SDL. The EAGL ES 3.0 context and its drawable
++ * are owned by the platform layer (src/skel/ios.mm) and are already current by
++ * the time the render device is initialised, so open/start/stop only record the
++ * requested drawable size and expose it as a single synthetic video mode.
++ */
++static int
++openIOS(EngineOpenParams *openparams)
++{
++	glGlobals.winWidth = openparams->width;
++	glGlobals.winHeight = openparams->height;
++	glGlobals.winTitle = openparams->windowtitle;
++
++	memset(&gl3Caps, 0, sizeof(gl3Caps));
++	gl3Caps.gles = 1;
++	gl3Caps.glversion = 30;
++
++	/* One synthetic subsystem and one synthetic video mode (the drawable). */
++	glGlobals.numMonitors = 1;
++	glGlobals.currentMonitor = 0;
++	glGlobals.numModes = 1;
++	glGlobals.currentMode = 0;
++
++	rwFree(glGlobals.modes);
++	glGlobals.modes = rwNewT(DisplayMode, 1, ID_DRIVER | MEMDUR_EVENT);
++	glGlobals.modes[0].mode.width = openparams->width;
++	glGlobals.modes[0].mode.height = openparams->height;
++	glGlobals.modes[0].mode.redBits = 8;
++	glGlobals.modes[0].mode.greenBits = 8;
++	glGlobals.modes[0].mode.blueBits = 8;
++	glGlobals.modes[0].mode.refreshRate = 60;
++	glGlobals.modes[0].depth = 32;
++	glGlobals.modes[0].flags = 0;
++
++	glGlobals.presentWidth = openparams->width;
++	glGlobals.presentHeight = openparams->height;
++	glGlobals.presentOffX = 0;
++	glGlobals.presentOffY = 0;
++	return 1;
++}
++
++static int
++closeIOS(void)
++{
++	return 1;
++}
++
++static int
++startIOS(void)
++{
++	/* The EAGL context is already current; initOpenGL() only needs GL itself. */
++	return 1;
++}
++
++static int
++stopIOS(void)
++{
++	return 1;
++}
++
+ #else
+ 
+ static void
+@@ -1788,8 +1862,14 @@ initOpenGL(void)
+ //		printf("%d %s\n", i, ext);
+ 	}
+ */
++#if defined(__APPLE__) && TARGET_OS_IPHONE
++	/* ES 3.0 has no GLAD loader; report no forced extension support. */
++	gl3Caps.dxtSupported = false;
++	gl3Caps.astcSupported = false;
++#else
+ 	gl3Caps.dxtSupported = !!GLAD_GL_EXT_texture_compression_s3tc;
+ 	gl3Caps.astcSupported = !!GLAD_GL_KHR_texture_compression_astc_ldr;
++#endif
+ 
+ 	glGetFloatv(GL_MAX_TEXTURE_MAX_ANISOTROPY_EXT, &gl3Caps.maxAnisotropy);
+ 
+@@ -2007,6 +2087,87 @@ deviceSystemSDL2(DeviceReq req, void *arg, int32 n)
+ 	return 1;
+ }
+ 
++#elif defined(__APPLE__) && TARGET_OS_IPHONE
++
++static int
++deviceSystemIOS(DeviceReq req, void *arg, int32 n)
++{
++	VideoMode *rwmode;
++
++	switch(req){
++	case DEVICEOPEN:
++		return openIOS((EngineOpenParams*)arg);
++	case DEVICECLOSE:
++		return closeIOS();
++
++	case DEVICEINIT:
++		return startIOS() && initOpenGL();
++	case DEVICETERM:
++		return termOpenGL() && stopIOS();
++
++	case DEVICEFINALIZE:
++		return finalizeOpenGL();
++
++
++	case DEVICEGETNUMSUBSYSTEMS:
++		return glGlobals.numMonitors;
++
++	case DEVICEGETCURRENTSUBSYSTEM:
++		return glGlobals.currentMonitor;
++
++	case DEVICESETSUBSYSTEM:
++		if(n >= glGlobals.numMonitors)
++			return 0;
++		glGlobals.currentMonitor = n;
++		return 1;
++
++	case DEVICEGETSUBSSYSTEMINFO:
++		strncpy(((SubSystemInfo*)arg)->name, "iOS", sizeof(SubSystemInfo::name));
++		return 1;
++
++
++	case DEVICEGETNUMVIDEOMODES:
++		return glGlobals.numModes;
++
++	case DEVICEGETCURRENTVIDEOMODE:
++		return glGlobals.currentMode;
++
++	case DEVICESETVIDEOMODE:
++		if(n >= glGlobals.numModes)
++			return 0;
++		glGlobals.currentMode = n;
++		return 1;
++
++	case DEVICEGETVIDEOMODEINFO:
++		rwmode = (VideoMode*)arg;
++		rwmode->width = glGlobals.modes[n].mode.width;
++		rwmode->height = glGlobals.modes[n].mode.height;
++		rwmode->depth = glGlobals.modes[n].depth;
++		rwmode->flags = glGlobals.modes[n].flags;
++		return 1;
++
++	case DEVICEGETMAXMULTISAMPLINGLEVELS:
++		{
++			GLint maxSamples;
++			glGetIntegerv(GL_MAX_SAMPLES, &maxSamples);
++			if(maxSamples == 0)
++				return 1;
++			return maxSamples;
++		}
++	case DEVICEGETMULTISAMPLINGLEVELS:
++		if(glGlobals.numSamples == 0)
++			return 1;
++		return glGlobals.numSamples;
++	case DEVICESETMULTISAMPLINGLEVELS:
++		glGlobals.numSamples = (uint32)n;
++		return 1;
++	default:
++		assert(0 && "not implemented");
++		return 0;
++	}
++	return 1;
++}
++
+ #else
+ 
+ static int
+@@ -2113,7 +2274,9 @@ Device renderdevice = {
+ 	gl3::im3DRenderPrimitive,
+ 	gl3::im3DRenderIndexedPrimitive,
+ 	gl3::im3DEnd,
+-#ifdef LIBRW_SDL2
++#if defined(__APPLE__) && TARGET_OS_IPHONE
++	gl3::deviceSystemIOS
++#elif defined(LIBRW_SDL2)
+ 	gl3::deviceSystemSDL2
+ #else
+ 	gl3::deviceSystemGLFW
 diff --git a/src/gl/rwgl3.h b/src/gl/rwgl3.h
-index 3275679..55f10f0 100644
+index 3275679..36bd15a 100644
 --- a/src/gl/rwgl3.h
 +++ b/src/gl/rwgl3.h
 @@ -1,4 +1,9 @@
@@ -119,3 +313,34 @@ index 3275679..55f10f0 100644
  	SDL_Window **window;
  	bool32 fullscreen;
  #else
+diff --git a/src/gl/rwgl3impl.h b/src/gl/rwgl3impl.h
+index 6718a60..f6dce35 100644
+--- a/src/gl/rwgl3impl.h
++++ b/src/gl/rwgl3impl.h
+@@ -1,3 +1,26 @@
++/*
++ * iOS: librw's GL3 backend has no desktop GLFW. Forward-declare the opaque GLFW
++ * handles and provide the minimal GLFWvidmode fields referenced by DisplayMode
++ * and gl3device.cpp so this header compiles without <GLFW/glfw3.h>.
++ */
++#if defined(__APPLE__)
++#include <TargetConditionals.h>
++#endif
++#if defined(__APPLE__) && TARGET_OS_IPHONE
++struct GLFWwindow;
++struct GLFWmonitor;
++struct GLFWvidmode
++{
++	int width;
++	int height;
++	int redBits;
++	int greenBits;
++	int blueBits;
++	int refreshRate;
++};
++#endif
++
++
+ namespace rw {
+ namespace gl3 {
+ 

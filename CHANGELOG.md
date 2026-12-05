@@ -1,3 +1,10 @@
+- **vendor/librw/src/gl/rwgl3impl.h:** Forward-declares `GLFWwindow`/`GLFWmonitor` and defines a minimal `GLFWvidmode` (for the by-value `DisplayMode.mode` member) under `#if defined(__APPLE__) && TARGET_OS_IPHONE`, so the seven `gl3*.cpp` translation units that include this header no longer fail with "unknown type name 'GLFWvidmode'/'GLFWwindow'/'GLFWmonitor'".
+
+- **vendor/librw/src/gl/gl3device.cpp:** Added an `#elif defined(__APPLE__) && TARGET_OS_IPHONE` branch to both platform regions — `openIOS`/`closeIOS`/`startIOS`/`stopIOS` plus `deviceSystemIOS` (synthetic single monitor/video mode, no GLFW/GLAD); `getFramebufferRect` now reads `glGlobals.winWidth/winHeight` (the previous `glGlobals.width/height` fields never existed), `showRaster` is a no-op, the `GLAD_GL_*` capability probe is guarded, and the `renderdevice` table selects `deviceSystemIOS` on iOS.
+
+- **cmake/ios/librw-ios.patch:** Re-exported as clean UTF-8/LF without BOM (now also covers `src/gl/rwgl3impl.h`); `vendor/librw` reset clean and `git apply --ignore-whitespace --check ../../cmake/ios/librw-ios.patch` passes.
+
+
 - **src/core/ControllerConfig.cpp (~lines 55–139 & 2858–2877):** `MapIdToButtonId` GLFW case table moved behind `#if defined(RW_GL3) && !defined(LIBRW_SDL2) && !defined(IOS)` (SDL behind `#elif defined(LIBRW_SDL2)`, new iOS `#else` stub returning `0`), and the `GLFW_GAMEPAD_BUTTON_GUIDE` skip in `UpdateButtonStates` uses the same three-way guard (`if (i < 0)` on iOS). Removes every `GLFW_GAMEPAD_BUTTON_*` reference from iOS builds.
 
 - **src/core/Frontend.cpp (~lines 4953–4963):** Wrapped the GLFW joystick auto-detection (`glfwJoystickPresent`, `glfwGetJoystickButtons`, `ControlsManager.InitDefaultControlConfigJoyPad`) in `#ifndef IOS`; iOS keeps the default pad configuration (touch-only, no joystick enumeration).
