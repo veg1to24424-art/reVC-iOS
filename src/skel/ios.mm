@@ -160,6 +160,13 @@ long _dwOperatingSystemVersion = 0;
 // Declared in src/skel/crossplatform.h (line 122) as `extern RwUInt32 gGameState;`.
 RwUInt32 gGameState = 0;
 
+// Declared in src/skel/crossplatform.h (line 106, under DETECT_JOYSTICK_MENU);
+// written by the joystick-detection menu and read by
+// SaveINIControllerSettings() in src/core/re3.cpp. Defined unconditionally
+// because ios.mm does not include src/core/config.h, which is what normally
+// turns DETECT_JOYSTICK_MENU on; the type matches glfw.cpp/sdl2.cpp/win.cpp.
+char gSelectedJoystickName[128] = "";
+
 // ---------------------------------------------------------------------------
 //  Screen-space drawing for the touch overlay (OpenGL ES 3.0)
 // ---------------------------------------------------------------------------
