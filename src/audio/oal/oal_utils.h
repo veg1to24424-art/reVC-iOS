@@ -5,13 +5,13 @@
 #include "eax.h"
 #ifdef IOS
 /*
- * Apple's OpenAL.framework ships no <AL/efx.h> and exposes no EFX entry points,
- * so EFX is compiled out on iOS (see PORT_HANDOFF.md). <OpenAL/alc.h> is included
- * here because the desktop build obtained the ALC API transitively via efx.h.
+ * Apple's OpenAL.framework ships no <AL/efx.h> and no <OpenAL/alext.h> - only
+ * <OpenAL/al.h> and <OpenAL/alc.h> - and exposes no EFX entry points, so EFX is
+ * compiled out on iOS (see PORT_HANDOFF.md). <OpenAL/alc.h> is included here
+ * because the desktop build obtained the ALC API transitively via efx.h.
  */
 #include <OpenAL/al.h>
 #include <OpenAL/alc.h>
-#include <OpenAL/alext.h>
 #ifndef AL_LOOP_POINTS_SOFT
 #define AL_LOOP_POINTS_SOFT 0x2015	// AL_SOFT_loop_points, same value as openal-soft
 #endif

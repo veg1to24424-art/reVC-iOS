@@ -1,3 +1,7 @@
+- **src/audio/oal/oal_utils.h & src/audio/oal/channel.h:** Removed `#include <OpenAL/alext.h>` — Apple's `OpenAL.framework` ships only `<OpenAL/al.h>` and `<OpenAL/alc.h>` (fixed `oal_utils.h:14:10: fatal error: 'OpenAL/alext.h' file not found`). iPhone builds now include just `al.h` + `alc.h`; the `AL_LOOP_POINTS_SOFT` (0x2015) fallback in `oal_utils.h` keeps `channel.cpp` compiling without alext.
+
+- **src/audio/sampman_oal.cpp:** Moved the `AL_SOFT_loop_points` extension probe, `ASSERT(...)` and `Terminate()`/`return FALSE` path of `cSampleManager::Initialise` behind `#ifndef IOS`, so audio initialisation no longer aborts on Apple's `OpenAL.framework` (loop points are simply not applied there).
+
 - **src/audio/sampman_oal.cpp:** Guarded every EFX-only construct on iOS (`ALC_EXT_EFX_NAME` detection in `set_new_provider`/`Initialise`, `alGenEffects`, `alGenAuxiliaryEffectSlots`, `alAuxiliaryEffectSloti`, `alIsEffect`, `alDeleteEffects`, `alDeleteAuxiliaryEffectSlots`, `AL_EFFECT_NULL`, `AL_EFFECTSLOT_NULL`/`AL_EFFECTSLOT_EFFECT`) with `#ifndef IOS`; `ALEffect`/`ALEffectSlot` initialise to `0` on iOS so `IsFXSupported()` is always false.
 
 - **src/audio/oal/channel.cpp:** Guarded `alGenFilters`/`alDeleteFilters`, `AL_AUXILIARY_SEND_FILTER`, `AL_EFFECTSLOT_NULL` and `AL_FILTER_NULL` with `#ifndef IOS`; `CChannel::SetReverbMix` now only stores `Mix` on iOS and `CChannel::UpdateReverb` is a no-op there.

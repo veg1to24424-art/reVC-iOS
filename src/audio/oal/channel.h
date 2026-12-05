@@ -4,10 +4,9 @@
 #ifdef AUDIO_OAL
 #include "oal/oal_utils.h"
 #ifdef IOS
-/* Apple's OpenAL.framework: OpenAL/ headers, no <AL/efx.h>. */
+/* Apple's OpenAL.framework ships only <OpenAL/al.h> + <OpenAL/alc.h>, no alext/efx. */
 #include <OpenAL/al.h>
 #include <OpenAL/alc.h>
-#include <OpenAL/alext.h>
 #else
 #include <AL/al.h>
 #include <AL/alext.h>

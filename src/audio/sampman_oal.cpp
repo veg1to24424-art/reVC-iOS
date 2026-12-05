@@ -871,6 +871,13 @@ cSampleManager::Initialise(void)
 		
 		alcMakeContextCurrent(ALContext);
 	
+#ifndef IOS
+		/*
+		 * Apple's OpenAL.framework does not advertise AL_SOFT_loop_points, so this
+		 * hard requirement would abort audio initialisation on iOS. Loop points are
+		 * simply not applied there (see the AL_LOOP_POINTS_SOFT fallback in
+		 * src/audio/oal/oal_utils.h) instead of failing to start the mixer.
+		 */
 		const char* ext=(const char*)alGetString(AL_EXTENSIONS);
 		if ( strstr(ext,"AL_SOFT_loop_points")==NULL )
 		{
@@ -878,6 +885,7 @@ cSampleManager::Initialise(void)
 			Terminate();
 			return FALSE;
 		}
+#endif
 		
 		alListenerf (AL_GAIN,     1.0f);
 		alListener3f(AL_POSITION, 0.0f, 0.0f, 0.0f);
