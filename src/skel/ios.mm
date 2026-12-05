@@ -108,6 +108,15 @@ int IOS_IsPadButtonDown(int button)
 
 }
 
+// CapturePad() is declared in src/skel/crossplatform.h and called from
+// CPad::UpdatePads() on the desktop backends. iOS feeds the pad state directly
+// from the touch overlay, so the symbol only has to exist (C++ linkage, exactly
+// matching the crossplatform.h declaration).
+void CapturePad(RwInt32 padID)
+{
+    (void)padID;
+}
+
 // ---------------------------------------------------------------------------
 //  Screen-space drawing for the touch overlay (OpenGL ES 3.0)
 // ---------------------------------------------------------------------------

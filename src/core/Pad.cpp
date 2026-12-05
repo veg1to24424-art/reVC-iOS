@@ -1710,6 +1710,18 @@ void CPad::AffectFromXinput(uint32 pad)
 }
 #endif
 
+#if defined(IOS)
+// src/skel/ios.mm defines these inside its own extern "C" block; the
+// declarations must use the same C linkage or arm64 Ld reports them as
+// undefined. The axes are normalized (-1..1) floats, so scale them into the
+// pad's int16 stick domain (-128..128), mirroring the XInput path above.
+extern "C" {
+	float IOS_GetPadAxisX(void);
+	float IOS_GetPadAxisY(void);
+	int IOS_IsPadButtonDown(int button);
+}
+#endif
+
 void CPad::UpdatePads(void)
 {
 #ifndef GTA_PC_CONTROLS
@@ -1773,13 +1785,9 @@ void CPad::UpdatePads(void)
 #endif
 
 #if defined(IOS)
-	extern int16 IOS_GetPadAxisX(void);
-	extern int16 IOS_GetPadAxisY(void);
-	extern bool IOS_IsPadButtonDown(int button);
-
 	CPad *pad = GetPad(0);
-	int16 axisX = IOS_GetPadAxisX();
-	int16 axisY = IOS_GetPadAxisY();
+	int16 axisX = (int16)(IOS_GetPadAxisX() * 128.0f);
+	int16 axisY = (int16)(IOS_GetPadAxisY() * 128.0f);
 	if (axisX != 0) pad->NewState.LeftStickX = axisX;
 	if (axisY != 0) pad->NewState.LeftStickY = axisY;
 
