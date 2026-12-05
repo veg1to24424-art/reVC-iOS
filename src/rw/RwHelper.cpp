@@ -112,8 +112,13 @@ PushRendergroup(const char *name)
 	if(!bDebugRenderGroups)
 		return;
 #if defined(RW_OPENGL)
+#ifndef IOS
+	/* Desktop GLAD-only KHR_debug markers; iOS GLES has no GLAD loader. */
 	if(GLAD_GL_KHR_debug)
 		glPushDebugGroup(GL_DEBUG_SOURCE_APPLICATION, 0, -1, name);
+#else
+	(void)name;
+#endif
 #elif defined(RW_D3D9)
 	static WCHAR tmp[256];
 	MultiByteToWideChar(CP_ACP, MB_PRECOMPOSED, name, -1, tmp, sizeof(tmp));
@@ -127,8 +132,10 @@ PopRendergroup(void)
 	if(!bDebugRenderGroups)
 		return;
 #if defined(RW_OPENGL)
+#ifndef IOS
 	if(GLAD_GL_KHR_debug)
 		glPopDebugGroup();
+#endif
 #elif defined(RW_D3D9)
 	D3DPERF_EndEvent();
 #endif

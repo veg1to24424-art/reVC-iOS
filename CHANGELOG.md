@@ -1,3 +1,5 @@
+- **src/rw/RwHelper.cpp (Lines 108–143):** Guarded the desktop GLAD-only `KHR_debug` render-group markers in `PushRendergroup` / `PopRendergroup` (`GLAD_GL_KHR_debug`, `glPushDebugGroup`, `GL_DEBUG_SOURCE_APPLICATION`, `glPopDebugGroup`) with `#ifndef IOS` — iOS GLES has no GLAD loader — and `(void)name;` on iOS to avoid an unused-parameter warning. `GLAD_GL_` appears nowhere else in `src/`.
+
 - **src/audio/oal/oal_utils.h & src/audio/oal/channel.h:** Removed `#include <OpenAL/alext.h>` — Apple's `OpenAL.framework` ships only `<OpenAL/al.h>` and `<OpenAL/alc.h>` (fixed `oal_utils.h:14:10: fatal error: 'OpenAL/alext.h' file not found`). iPhone builds now include just `al.h` + `alc.h`; the `AL_LOOP_POINTS_SOFT` (0x2015) fallback in `oal_utils.h` keeps `channel.cpp` compiling without alext.
 
 - **src/audio/sampman_oal.cpp:** Moved the `AL_SOFT_loop_points` extension probe, `ASSERT(...)` and `Terminate()`/`return FALSE` path of `cSampleManager::Initialise` behind `#ifndef IOS`, so audio initialisation no longer aborts on Apple's `OpenAL.framework` (loop points are simply not applied there).
