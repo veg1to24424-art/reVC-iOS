@@ -25,3 +25,5 @@ All notable file-level additions, modifications, and architectural changes are l
 
 - **cmake/ios/librw-ios.patch**: Generated patch from vendor/librw/src/CMakeLists.txt to skip glfw3 and desktop OpenGL on iOS and link -framework OpenGLES, then reset vendor/librw submodule.
 - **.github/workflows/ios-build.yml**: Added [ -s cmake/ios/librw-ios.patch ] guard before applying librw iOS patch.
+
+- **cmake/ios/IOSFunctions.cmake**: Added NO_CMAKE_FIND_ROOT_PATH to ind_library(REVC_IOS_MPG123_LIBRARY ...) so CMake's iOS toolchain locates the static mpg123 library outside the iOS SDK.

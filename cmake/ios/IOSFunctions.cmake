@@ -84,6 +84,7 @@ function(reVC_ios_setup_dependencies)
             find_library(REVC_IOS_MPG123_LIBRARY
                 NAMES libmpg123.a mpg123
                 PATHS "${REVC_IOS_MPG123_ROOT}/lib"
+                NO_CMAKE_FIND_ROOT_PATH
                 NO_DEFAULT_PATH REQUIRED)
             message(STATUS "iOS mpg123: ${REVC_IOS_MPG123_LIBRARY}")
             add_library(MPG123::libmpg123 STATIC IMPORTED GLOBAL)
