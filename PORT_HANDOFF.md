@@ -21,6 +21,7 @@
 - [x] **Core & RW (`src/core/`, `src/rw/`):** Guarded `GLAD_GL_KHR_debug` in `RwHelper.cpp` and all desktop GLFW calls in `Pad.cpp`, `ControllerConfig.cpp`, `Frontend.cpp`, `MenuScreensCustom.cpp`. **100% of `src/` compiles cleanly.**
 - [x] **`vendor/librw` (CMake + GLFW/Device stubs):** Bypassed desktop `glfw3`/`OpenGL` in `vendor/librw/src/CMakeLists.txt`, added `<OpenGLES/ES3/gl.h>` in `rwgl3.h`, forward-declared `GLFWvidmode`/`GLFWwindow`/`GLFWmonitor` in `rwgl3impl.h`, and added `deviceSystemIOS` in `gl3device.cpp`.
 - [x] **`vendor/librw/src/gl/gl3raster.cpp` (GLES raster):** iOS librw now builds with `RW_GLES3` (patched `src/CMakeLists.txt`); the four `GL_COMPRESSED_*_S3TC_DXT*_EXT` enums get `#ifndef` fallbacks because the ES headers do not declare them, and the desktop-only `glGetCompressedTexImage` / `glGetTexImage` readbacks are compiled out under `RW_GLES` (deterministic zeroed levels instead).
+- [x] **`vendor/librw/src/gl/gl3device.cpp` (GLES addressing):** The texture address-mode table maps `Texture::BORDER` to `GL_CLAMP_TO_EDGE` under `#ifdef RW_GLES` (OpenGL ES 3.0 has no `GL_CLAMP_TO_BORDER`); a sweep confirmed no `GL_TEXTURE_BORDER_COLOR` / `glPolygonMode` uses exist in `vendor/librw/src/gl/`.
 
 ## 5. Next Immediate Actions (Execute Strictly in Order)
 1. **Complete ARM64 Linking & `.ipa` Packaging:** Push to `miami`, resolve any final `ios.mm` / `librw` linker or shader issues, and download `reVC-iOS.ipa` from GitHub Actions.

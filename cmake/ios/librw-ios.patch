@@ -64,7 +64,7 @@ index eb78359..f61c1cf 100644
          find_package(OpenGL)
          if(TARGET OpenGL::OpenGL)
 diff --git a/src/gl/gl3device.cpp b/src/gl/gl3device.cpp
-index 6a4c8dd..b73dce3 100644
+index 6a4c8dd..aaf4283 100644
 --- a/src/gl/gl3device.cpp
 +++ b/src/gl/gl3device.cpp
 @@ -3,6 +3,10 @@
@@ -78,7 +78,21 @@ index 6a4c8dd..b73dce3 100644
  #include "../rwbase.h"
  #include "../rwerror.h"
  #include "../rwplg.h"
-@@ -1244,7 +1248,10 @@ getFramebufferRect(Raster *frameBuffer)
+@@ -511,7 +515,12 @@ static GLint filterConvMap_MIP[] = {
+ 
+ static GLint addressConvMap[] = {
+ 	0, GL_REPEAT, GL_MIRRORED_REPEAT,
+-	GL_CLAMP_TO_EDGE, GL_CLAMP_TO_BORDER
++#ifdef RW_GLES
++	// GLES 3.0 has no GL_CLAMP_TO_BORDER; clamp instead.
++	GL_CLAMP_TO_EDGE, GL_CLAMP_TO_EDGE
++#else
++	GL_CLAMP_TO_EDGE, GL_CLAMP_TO_BORDER
++#endif
+ };
+ 
+ static void
+@@ -1244,7 +1253,10 @@ getFramebufferRect(Raster *frameBuffer)
  	Rect r;
  	Raster *fb = frameBuffer->parent;
  	if(fb->type == Raster::CAMERA){
@@ -90,7 +104,7 @@ index 6a4c8dd..b73dce3 100644
  		SDL_GetWindowSize(glGlobals.window, &r.w, &r.h);
  #else
  		glfwGetFramebufferSize(glGlobals.window, &r.w, &r.h);
-@@ -1406,7 +1413,12 @@ showRaster(Raster *raster, uint32 flags)
+@@ -1406,7 +1418,12 @@ showRaster(Raster *raster, uint32 flags)
  //	glViewport(raster->offsetX, raster->offsetY,
  //		raster->width, raster->height);
  
@@ -104,7 +118,7 @@ index 6a4c8dd..b73dce3 100644
  	if(flags & Raster::FLIPWAITVSYNCH)
  		SDL_GL_SetSwapInterval(1);
  	else
-@@ -1603,6 +1615,68 @@ stopSDL2(void)
+@@ -1603,6 +1620,68 @@ stopSDL2(void)
  	SDL_DestroyWindow(glGlobals.window);
  	return 1;
  }
@@ -173,7 +187,7 @@ index 6a4c8dd..b73dce3 100644
  #else
  
  static void
-@@ -1788,8 +1862,14 @@ initOpenGL(void)
+@@ -1788,8 +1867,14 @@ initOpenGL(void)
  //		printf("%d %s\n", i, ext);
  	}
  */
@@ -188,7 +202,7 @@ index 6a4c8dd..b73dce3 100644
  
  	glGetFloatv(GL_MAX_TEXTURE_MAX_ANISOTROPY_EXT, &gl3Caps.maxAnisotropy);
  
-@@ -2007,6 +2087,87 @@ deviceSystemSDL2(DeviceReq req, void *arg, int32 n)
+@@ -2007,6 +2092,87 @@ deviceSystemSDL2(DeviceReq req, void *arg, int32 n)
  	return 1;
  }
  
@@ -276,7 +290,7 @@ index 6a4c8dd..b73dce3 100644
  #else
  
  static int
-@@ -2113,7 +2274,9 @@ Device renderdevice = {
+@@ -2113,7 +2279,9 @@ Device renderdevice = {
  	gl3::im3DRenderPrimitive,
  	gl3::im3DRenderIndexedPrimitive,
  	gl3::im3DEnd,
@@ -288,7 +302,7 @@ index 6a4c8dd..b73dce3 100644
  #else
  	gl3::deviceSystemGLFW
 diff --git a/src/gl/gl3raster.cpp b/src/gl/gl3raster.cpp
-index b7c3941..34d1e62 100644
+index b7c3941..8518c32 100644
 --- a/src/gl/gl3raster.cpp
 +++ b/src/gl/gl3raster.cpp
 @@ -14,6 +14,26 @@
