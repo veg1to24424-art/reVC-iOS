@@ -34,11 +34,13 @@
 #include <cmath>
 #include <cstddef>
 #include <ctime>
+#include <string>
 #include <vector>
 
 #include <sys/time.h>
 #include <pthread.h>
 #include <dlfcn.h>
+#include <unistd.h>
 
 #include "crossplatform.h"
 #include "platform.h"
@@ -116,6 +118,39 @@ void CapturePad(RwInt32 padID)
 {
     (void)padID;
 }
+
+// ---------------------------------------------------------------------------
+//  Documents folder + memory budget
+// ---------------------------------------------------------------------------
+//
+// _psGetUserFilesFolder() is declared locally by its consumers
+// (src/core/FileMgr.cpp, src/save/PCSave.cpp, src/save/MemoryCard.cpp) as
+// `const char *_psGetUserFilesFolder();`, i.e. C++ linkage, so this definition
+// must stay outside the extern "C" block above.
+const char *_psGetUserFilesFolder()
+{
+    static std::string folder;
+    if (folder.empty()){
+        @autoreleasepool {
+            NSArray<NSString *> *paths =
+                NSSearchPathForDirectoriesInDomains(NSDocumentDirectory,
+                                                    NSUserDomainMask, YES);
+            NSString *documents = paths.count > 0 ? [paths objectAtIndex:0] : nil;
+            if (documents == __null)
+                documents = [NSHomeDirectory()
+                    stringByAppendingPathComponent:@"Documents"];
+            const char *fileSystemPath = [documents fileSystemRepresentation];
+            if (fileSystemPath != __null)
+                folder = fileSystemPath;
+        }
+    }
+    return folder.empty() ? "" : folder.c_str();
+}
+
+// Declared in src/core/Streaming.cpp as `extern size_t _dwMemAvailPhys;`.
+// 512 MiB leaves CStreaming a ~251 MiB budget, comfortable for VC's asset set
+// on every device the app supports.
+size_t _dwMemAvailPhys = (size_t)512 * 1024 * 1024;
 
 // ---------------------------------------------------------------------------
 //  Screen-space drawing for the touch overlay (OpenGL ES 3.0)
@@ -871,6 +906,14 @@ double psTimer(void)
 
 RwBool psInitialize(void)
 {
+    // Run from the app's Documents directory so reVC's relative asset paths
+    // ("data/gta_vc.dat", "models/...") resolve inside the folder the user
+    // populates through the Files app (UIFileSharingEnabled in Info.plist).
+    const char *documents = _psGetUserFilesFolder();
+    if (documents != __null && documents[0] != '\0') {
+        if (chdir(documents) != 0)
+            fprintf(stderr, "[ios] chdir(%s) failed\n", documents);
+    }
     return TRUE;
 }
 

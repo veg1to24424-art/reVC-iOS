@@ -25,6 +25,11 @@
 
 	<key>LSRequiresIPhoneOS</key>
 	<true/>
+	<!-- Expose the app's Documents folder (GTA VC assets, saves) in Files.app. -->
+	<key>UIFileSharingEnabled</key>
+	<true/>
+	<key>LSSupportsOpeningDocumentsInPlace</key>
+	<true/>
 	<key>MinimumOSVersion</key>
 	<string>12.0</string>
 	<key>UIRequiredDeviceCapabilities</key>
