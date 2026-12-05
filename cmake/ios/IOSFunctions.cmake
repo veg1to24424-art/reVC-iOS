@@ -119,7 +119,7 @@ function(reVC_platform_target target)
 
     set_target_properties(${target} PROPERTIES
         MACOSX_BUNDLE TRUE
-        MACOSX_BUNDLE_INFO_PLIST "${CMAKE_CURRENT_LIST_DIR}/Info.plist.in"
+        MACOSX_BUNDLE_INFO_PLIST "${CMAKE_SOURCE_DIR}/cmake/ios/Info.plist.in"
         MACOSX_BUNDLE_BUNDLE_NAME "Vice City"
         MACOSX_BUNDLE_GUI_IDENTIFIER "${REVC_IOS_BUNDLE_ID}"
         MACOSX_BUNDLE_BUNDLE_VERSION "1.0"

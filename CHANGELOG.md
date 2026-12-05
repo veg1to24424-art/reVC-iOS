@@ -27,3 +27,5 @@ All notable file-level additions, modifications, and architectural changes are l
 - **.github/workflows/ios-build.yml**: Added [ -s cmake/ios/librw-ios.patch ] guard before applying librw iOS patch.
 
 - **cmake/ios/IOSFunctions.cmake**: Added NO_CMAKE_FIND_ROOT_PATH to ind_library(REVC_IOS_MPG123_LIBRARY ...) so CMake's iOS toolchain locates the static mpg123 library outside the iOS SDK.
+
+- **cmake/ios/IOSFunctions.cmake:** Fixed `MACOSX_BUNDLE_INFO_PLIST` path to `"${CMAKE_SOURCE_DIR}/cmake/ios/Info.plist.in"`.
