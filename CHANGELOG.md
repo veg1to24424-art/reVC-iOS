@@ -22,3 +22,6 @@ All notable file-level additions, modifications, and architectural changes are l
 - **`vendor/librw/src/CMakeLists.txt`**: Bypassed desktop `find_package(glfw3 REQUIRED)` and `find_package(OpenGL)` fatal errors when targeting iOS so `LIBRW_PLATFORM=GL3` builds against iOS OpenGL ES 3.0.
 - **`src/skel/ios.mm`**: Replaced leftover `OS_Application*` / `OSET_*` / `ProcessEvents` skeleton calls with RenderWare `RsEventHandler` loop and implemented all `platform.h` `ps*` hooks (`psTimer`, `psInitialize`, `psTerminate`, `psSelectDevice`, etc.).
 
+
+- **cmake/ios/librw-ios.patch**: Generated patch from vendor/librw/src/CMakeLists.txt to skip glfw3 and desktop OpenGL on iOS and link -framework OpenGLES, then reset vendor/librw submodule.
+- **.github/workflows/ios-build.yml**: Added [ -s cmake/ios/librw-ios.patch ] guard before applying librw iOS patch.

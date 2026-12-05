@@ -21,10 +21,10 @@
 - [x] **Repo & Submodules:** `miami` branch cloned; `vendor/librw` initialized.
 - [x] **`cmake/ios/IOSFunctions.cmake` & `cmake/ios/Info.plist.in`:** Created iOS CMake dependency/target helpers (`REVC_IOS_GLFW_SHIM` enabled) and landscape iOS bundle `Info.plist`.
 - [x] **Root `CMakeLists.txt` & `src/CMakeLists.txt`:** Configured `CMAKE_SYSTEM_NAME STREQUAL "iOS"`, gated off macOS Homebrew dylib checks, set `MACOSX_BUNDLE`, and added `src/skel/ios.mm`.
-- [x] **`vendor/librw/src/CMakeLists.txt`:** Patched to bypass desktop `find_package(glfw3)` and `find_package(OpenGL)` failures on iOS.
+- [x] **`vendor/librw/src/CMakeLists.txt` & `cmake/ios/librw-ios.patch`:** Patched to bypass desktop `find_package(glfw3)` and `find_package(OpenGL)` on iOS (`CMAKE_SYSTEM_NAME STREQUAL "iOS"` or `IOS`) and link `-framework OpenGLES`; saved as `cmake/ios/librw-ios.patch` with clean `vendor/librw` submodule.
 - [x] **`src/skel/ios.mm`:** Complete iOS platform layer implementing `ps*` platform hooks (`platform.h`), `RsEventHandler` lifecycle loop, ES 3.0 graphics context, and virtual touch overlay interface.
 - [x] **`src/core/Pad.cpp` (Lines 1703–1800):** Added `#if defined(IOS)` block in `CPad::UpdatePads` reading `IOS_GetPadAxisX/Y()` and `IOS_IsPadButtonDown()`.
-- [x] **`.github/workflows/ios-build.yml`:** Updated workflow to apply `cmake/ios/librw-ios.patch`, cross-compile static `arm64` `mpg123` into `$RUNNER_TEMP/mpg123-ios`, pass `-DREVC_IOS_MPG123_ROOT`, and removed all non-iOS workflow `.yml` files.
+- [x] **`.github/workflows/ios-build.yml`:** Updated workflow to check `[ -s cmake/ios/librw-ios.patch ]` before applying `cmake/ios/librw-ios.patch`, cross-compile static `arm64` `mpg123` into `$RUNNER_TEMP/mpg123-ios`, pass `-DREVC_IOS_MPG123_ROOT`, and removed all non-iOS workflow `.yml` files.
 
 ## 5. Next Immediate Actions (Execute Strictly in Order)
 1. **Complete `src/skel/ios.mm`:** Read ONLY `src/skel/platform.h` (lines 1–120). Replace assumed `OS_*`/`OSET_*` calls in `src/skel/ios.mm` with the exact `ps*` platform functions and `RsEventHandler` loop. Update `PORT_HANDOFF.md` & `CHANGELOG.md`.

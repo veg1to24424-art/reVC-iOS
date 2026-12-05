@@ -17,7 +17,10 @@ jobs:
           submodules: recursive
 
       - name: Apply librw iOS patch
-        run: git -C vendor/librw apply ../../cmake/ios/librw-ios.patch
+        run: |
+          if [ -s cmake/ios/librw-ios.patch ]; then
+            git -C vendor/librw apply ../../cmake/ios/librw-ios.patch
+          fi
 
       - name: Build static arm64 mpg123 for iOS
         run: |
