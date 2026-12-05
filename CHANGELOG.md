@@ -1,3 +1,13 @@
+- **src/audio/sampman_oal.cpp:** Guarded every EFX-only construct on iOS (`ALC_EXT_EFX_NAME` detection in `set_new_provider`/`Initialise`, `alGenEffects`, `alGenAuxiliaryEffectSlots`, `alAuxiliaryEffectSloti`, `alIsEffect`, `alDeleteEffects`, `alDeleteAuxiliaryEffectSlots`, `AL_EFFECT_NULL`, `AL_EFFECTSLOT_NULL`/`AL_EFFECTSLOT_EFFECT`) with `#ifndef IOS`; `ALEffect`/`ALEffectSlot` initialise to `0` on iOS so `IsFXSupported()` is always false.
+
+- **src/audio/oal/channel.cpp:** Guarded `alGenFilters`/`alDeleteFilters`, `AL_AUXILIARY_SEND_FILTER`, `AL_EFFECTSLOT_NULL` and `AL_FILTER_NULL` with `#ifndef IOS`; `CChannel::SetReverbMix` now only stores `Mix` on iOS and `CChannel::UpdateReverb` is a no-op there.
+
+- **src/audio/oal/oal_utils.cpp:** Added `#ifdef IOS` no-op implementations of `EFXInit`, `SetEffectsLevel`, `EAX3_Set`, `EFX_Set` and `EAX3_SetReverbMix` in place of the `re3_openal` EFX function-pointer table, which is desktop-only.
+
+- **src/audio/oal/oal_utils.h:** Added `#ifdef IOS` include branch (`<OpenAL/al.h>`, `<OpenAL/alc.h>`, `<OpenAL/alext.h>`) replacing `"AL/efx.h"`, guarded the `re3_openal` EFX function-pointer declarations out on iOS, and added an `AL_LOOP_POINTS_SOFT` fallback (0x2015) for Apple's `alext.h`.
+
+- **src/audio/oal/channel.h:** iOS include branch now uses `<OpenAL/al.h>`, `<OpenAL/alc.h>`, `<OpenAL/alext.h>`; `<AL/al.h>`, `<AL/alext.h>` and `<AL/efx.h>` remain for desktop builds only.
+
 - **.github/workflows/ios-build.yml:** Added `librw-ios.patch` application, static `arm64` `mpg123` cross-compilation into `$RUNNER_TEMP/mpg123-ios`, `-DREVC_IOS_MPG123_ROOT` CMake flag, and deleted all other `.yml` workflows in `.github/workflows/`.
 
 - **.github/workflows/ios-build.yml:** Created GitHub Actions workflow on `macos-latest` to build `reVC` for iOS `arm64` (`CODE_SIGNING_ALLOWED=NO`), package `Payload/reVC.app` into `reVC-iOS.ipa`, and upload as an artifact.

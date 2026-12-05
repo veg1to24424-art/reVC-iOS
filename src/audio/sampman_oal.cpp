@@ -70,8 +70,14 @@ float        _fPrevEaxRatioDestination;
 bool         _effectsSupported = false;
 bool         _usingEFX;
 float        _fEffectsLevel;
+#ifdef IOS
+/* Apple's OpenAL.framework has no EFX, so these stay at the "null" values. */
+ALuint       ALEffect = 0;				// AL_EFFECT_NULL
+ALuint       ALEffectSlot = 0;			// AL_EFFECTSLOT_NULL
+#else
 ALuint       ALEffect = AL_EFFECT_NULL;
 ALuint       ALEffectSlot = AL_EFFECTSLOT_NULL;
+#endif
 struct
 { 
 	const char *id;
@@ -228,6 +234,8 @@ add_providers()
 static void
 release_existing()
 {
+#ifndef IOS
+	/* No EFX on Apple's OpenAL.framework. */
 	if ( IsFXSupported() )
 	{
 		if ( alIsEffect(ALEffect) )
@@ -240,6 +248,7 @@ release_existing()
 			alAuxiliaryEffectSloti(ALEffectSlot, AL_EFFECTSLOT_EFFECT, AL_EFFECT_NULL);
 		}
 	}
+#endif
 
 	DEV("release_existing()\n");
 }
@@ -262,6 +271,8 @@ set_new_provider(int index)
 		usingEAX3 = 0;
 		_usingEFX = false;
 		
+#ifndef IOS
+		/* ALC_EXT_EFX / alAuxiliaryEffectSloti do not exist in Apple's OpenAL.framework. */
 		if ( !strcmp(&providers[index].name[strlen(providers[index].name) - strlen(" EAX3")], " EAX3") 
 				&& alcIsExtensionPresent(ALDevice, (ALCchar*)ALC_EXT_EFX_NAME) )
 		{
@@ -289,6 +300,7 @@ set_new_provider(int index)
 			alAuxiliaryEffectSloti(ALEffectSlot, AL_EFFECTSLOT_EFFECT, ALEffect);
 			EAX_SetAll(&EAX30_ORIGINAL_PRESETS[EAX_ENVIRONMENT_CAVE]);
 		}
+#endif
 		
 		//SampleManager.SetSpeakerConfig(speaker_type);
 		
@@ -875,12 +887,15 @@ cSampleManager::Initialise(void)
 		
 		alDistanceModel(AL_INVERSE_DISTANCE_CLAMPED);
 		
+#ifndef IOS
+		/* Apple's OpenAL.framework has no ALC_EXT_EFX; no reverb effects are created. */
 		if ( alcIsExtensionPresent(ALDevice, (ALCchar*)ALC_EXT_EFX_NAME) )
 		{ 
 			_effectsSupported = providers[index].bSupportsFx;
 			alGenAuxiliaryEffectSlots(1, &ALEffectSlot);
 			alGenEffects(1, &ALEffect);
 		}
+#endif
 
 		alGenSources(MAX_STREAMS*2, ALStreamSources[0]);
 		for ( int32 i = 0; i < MAX_STREAMS; i++ )
@@ -904,7 +919,9 @@ cSampleManager::Initialise(void)
 		if ( IsFXSupported() )
 		{
 			/**/
+#ifndef IOS
 			alAuxiliaryEffectSloti(ALEffectSlot, AL_EFFECTSLOT_EFFECT, ALEffect);
+#endif
 			/**/
 			
 			for ( int32 i = 0; i < MAXCHANNELS; i++ )
@@ -1085,6 +1102,7 @@ cSampleManager::Terminate(void)
 	for ( int32 i = 0; i < NUM_CHANNELS; i++ )
 		aChannel[i].Term();
 
+#ifndef IOS
 	if ( IsFXSupported() )
 	{
 		if ( alIsEffect(ALEffect) )
@@ -1102,6 +1120,7 @@ cSampleManager::Terminate(void)
 			ALEffectSlot = AL_EFFECTSLOT_NULL;
 		}
 	}
+#endif
 
 	for ( int32 i = 0; i < MAX_STREAMS; i++ )
 	{
@@ -1517,7 +1536,9 @@ cSampleManager::SetChannelReverbFlag(uint32 nChannel, bool8 nReverbFlag)
 	{
 		if ( IsFXSupported() )
 		{
+#ifndef IOS
 			alAuxiliaryEffectSloti(ALEffectSlot, AL_EFFECTSLOT_EFFECT, ALEffect);
+#endif
 			
 			if ( nReverbFlag != FALSE )
 				aChannel[nChannel].SetReverbMix(ALEffectSlot, _fEffectsLevel);

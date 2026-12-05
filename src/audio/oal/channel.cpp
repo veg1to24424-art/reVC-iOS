@@ -23,8 +23,11 @@ CChannel::InitChannels()
 {
 	alGenSources(NUM_CHANNELS, alSources);
 	alGenBuffers(NUM_CHANNELS, alBuffers);
+#ifndef IOS
+	/* Apple's OpenAL.framework has no EFX filters. */
 	if (IsFXSupported())
 		alGenFilters(NUM_CHANNELS, alFilters);
+#endif
 
 	tempStereoBuffer = new uint8[Max(PED_BLOCKSIZE, gPlayerTalkDataSize) * 2];
 	bChannelsCreated = true;
@@ -39,11 +42,13 @@ CChannel::DestroyChannels()
 		memset(alSources, 0, sizeof(alSources));
 		alDeleteBuffers(NUM_CHANNELS, alBuffers);
 		memset(alBuffers, 0, sizeof(alBuffers));
+#ifndef IOS
 		if (IsFXSupported())
 		{
 			alDeleteFilters(NUM_CHANNELS, alFilters);
 			memset(alFilters, 0, sizeof(alFilters));
 		}
+#endif
 		delete[]tempStereoBuffer;
 		bChannelsCreated = false;
 	}
@@ -86,8 +91,10 @@ void CChannel::Init(uint32 _id, bool Is2D)
 	if ( HasSource() )
 	{
 		alSourcei(alSources[id], AL_SOURCE_RELATIVE, AL_TRUE);
+#ifndef IOS
 		if ( IsFXSupported() )
 			alSource3i(alSources[id], AL_AUXILIARY_SEND_FILTER, AL_EFFECTSLOT_NULL, 0, AL_FILTER_NULL);
+#endif
 		
 		if ( Is2D )
 		{
@@ -104,10 +111,12 @@ void CChannel::Term()
 	Reset();
 	if ( HasSource() )
 	{
+#ifndef IOS
 		if ( IsFXSupported() )
 		{
 			alSource3i(alSources[id], AL_AUXILIARY_SEND_FILTER, AL_EFFECTSLOT_NULL, 0, AL_FILTER_NULL);
 		}
+#endif
 	}
 }
 
@@ -243,6 +252,11 @@ void CChannel::ClearBuffer()
 
 void CChannel::SetReverbMix(ALuint slot, float mix)
 {
+#ifdef IOS
+	/* No EFX on Apple's OpenAL.framework - keep state, skip the filter chain. */
+	(void)slot;
+	Mix = mix;
+#else
 	if ( !IsFXSupported() ) return;
 	if ( !HasSource() ) return;
 	if ( alFilters[id] == AL_FILTER_NULL ) return;
@@ -250,15 +264,20 @@ void CChannel::SetReverbMix(ALuint slot, float mix)
 	Mix = mix;
 	EAX3_SetReverbMix(alFilters[id], mix);
 	alSource3i(alSources[id], AL_AUXILIARY_SEND_FILTER, slot, 0, alFilters[id]);
+#endif
 }
 
 void CChannel::UpdateReverb(ALuint slot)
 {
+#ifdef IOS
+	(void)slot;
+#else
 	if ( !IsFXSupported() ) return;
 	if ( !HasSource() ) return;
 	if ( alFilters[id] == AL_FILTER_NULL ) return;
 	EAX3_SetReverbMix(alFilters[id], Mix);
 	alSource3i(alSources[id], AL_AUXILIARY_SEND_FILTER, slot, 0, alFilters[id]);
+#endif
 }
 
 #endif

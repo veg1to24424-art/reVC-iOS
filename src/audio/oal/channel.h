@@ -3,9 +3,16 @@
 
 #ifdef AUDIO_OAL
 #include "oal/oal_utils.h"
+#ifdef IOS
+/* Apple's OpenAL.framework: OpenAL/ headers, no <AL/efx.h>. */
+#include <OpenAL/al.h>
+#include <OpenAL/alc.h>
+#include <OpenAL/alext.h>
+#else
 #include <AL/al.h>
 #include <AL/alext.h>
 #include <AL/efx.h>
+#endif
 
 
 class CChannel

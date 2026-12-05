@@ -3,7 +3,21 @@
 
 #ifdef AUDIO_OAL
 #include "eax.h"
+#ifdef IOS
+/*
+ * Apple's OpenAL.framework ships no <AL/efx.h> and exposes no EFX entry points,
+ * so EFX is compiled out on iOS (see PORT_HANDOFF.md). <OpenAL/alc.h> is included
+ * here because the desktop build obtained the ALC API transitively via efx.h.
+ */
+#include <OpenAL/al.h>
+#include <OpenAL/alc.h>
+#include <OpenAL/alext.h>
+#ifndef AL_LOOP_POINTS_SOFT
+#define AL_LOOP_POINTS_SOFT 0x2015	// AL_SOFT_loop_points, same value as openal-soft
+#endif
+#else
 #include "AL/efx.h"
+#endif
 
 
 void EFXInit();
@@ -12,6 +26,7 @@ void EFX_Set(ALuint effect, const EAXLISTENERPROPERTIES *props);
 void EAX3_SetReverbMix(ALuint filter, float mix);
 void SetEffectsLevel(ALuint uiFilter, float level);
 
+#ifndef IOS
 namespace re3_openal {
 
 extern LPALGENEFFECTS alGenEffects;
@@ -51,6 +66,8 @@ extern LPALGETFILTERFV alGetFilterfv;
 }
 
 using namespace re3_openal;
+
+#endif // IOS
 
 #endif
 

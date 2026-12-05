@@ -3,6 +3,21 @@
 
 #ifdef AUDIO_OAL
 
+#ifdef IOS
+/*
+ * Apple's OpenAL.framework ships no <AL/efx.h> and exposes no EFX entry points,
+ * so every EFX helper (and the re3_openal EFX function pointers) is compiled out
+ * on iOS and the whole reverb/EAX3 pipeline degenerates into a silent no-op.
+ * IsFXSupported() is consequently always false on iOS.
+ */
+void EFXInit() { }
+void SetEffectsLevel(ALuint uiFilter, float level) { (void)uiFilter; (void)level; }
+void EAX3_Set(ALuint effect, const EAXLISTENERPROPERTIES *props) { (void)effect; (void)props; }
+void EFX_Set(ALuint effect, const EAXLISTENERPROPERTIES *props) { (void)effect; (void)props; }
+void EAX3_SetReverbMix(ALuint filter, float mix) { (void)filter; (void)mix; }
+
+#else
+
 /*
  * When linking to a static openal-soft library,
  * the extension function inside the openal library conflict with the variables here.
@@ -177,5 +192,7 @@ void EAX3_SetReverbMix(ALuint filter, float mix)
 	alFilterf(filter, AL_LOWPASS_GAIN,   mB_to_gain(Min(mb, 0.0f)));
 	alFilterf(filter, AL_LOWPASS_GAINHF, mB_to_gain(mbhf));
 }
+
+#endif // IOS
 
 #endif
