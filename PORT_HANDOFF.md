@@ -20,8 +20,8 @@
 - [x] **Audio (`src/audio/`):** Guarded EFX/EAX, `AL/efx.h`, `OpenAL/alext.h`, and `AL_SOFT_loop_points` asserts across `oal_utils.h/.cpp`, `channel.h/.cpp`, `sampman_oal.cpp`, `stream.h`, `eax.h`. **100% of `src/audio/` compiles cleanly.**
 - [x] **Core & RW (`src/core/`, `src/rw/`):** Guarded `GLAD_GL_KHR_debug` in `RwHelper.cpp` and all desktop GLFW calls in `Pad.cpp`, `ControllerConfig.cpp`, `Frontend.cpp`, `MenuScreensCustom.cpp`. **100% of `src/` compiles cleanly.**
 - [x] **`vendor/librw` (CMake + GLFW/Device stubs):** Bypassed desktop `glfw3`/`OpenGL` in `vendor/librw/src/CMakeLists.txt`, added `<OpenGLES/ES3/gl.h>` in `rwgl3.h`, forward-declared `GLFWvidmode`/`GLFWwindow`/`GLFWmonitor` in `rwgl3impl.h`, and added `deviceSystemIOS` in `gl3device.cpp`.
+- [x] **`vendor/librw/src/gl/gl3raster.cpp` (GLES raster):** iOS librw now builds with `RW_GLES3` (patched `src/CMakeLists.txt`); the four `GL_COMPRESSED_*_S3TC_DXT*_EXT` enums get `#ifndef` fallbacks because the ES headers do not declare them, and the desktop-only `glGetCompressedTexImage` / `glGetTexImage` readbacks are compiled out under `RW_GLES` (deterministic zeroed levels instead).
 
 ## 5. Next Immediate Actions (Execute Strictly in Order)
-1. **Fix `vendor/librw/src/gl/gl3raster.cpp` (Current CI Blocker):** Enable `RW_GLES2` / `RW_GLES3` on iOS (plus define `GL_COMPRESSED_*_S3TC_DXT*_EXT` constants and guard `glGetCompressedTexImage` / `glGetTexImage` and any remaining desktop GL calls in `vendor/librw/src/gl/`). Re-export `cmake/ios/librw-ios.patch` (UTF-8 LF, no BOM) and reset `vendor/librw`.
-2. **Complete ARM64 Linking & `.ipa` Packaging:** Push to `miami`, resolve any final `ios.mm` / `librw` linker or shader issues, and download `reVC-iOS.ipa` from GitHub Actions.
-3. **Device Launch & Runtime Polish:** Sideload `reVC-iOS.ipa`, copy GTA VC assets into the app's Documents folder, verify ES 3.0 shaders (`#version 300 es`), audio, and touch controls.
+1. **Complete ARM64 Linking & `.ipa` Packaging:** Push to `miami`, resolve any final `ios.mm` / `librw` linker or shader issues, and download `reVC-iOS.ipa` from GitHub Actions.
+2. **Device Launch & Runtime Polish:** Sideload `reVC-iOS.ipa`, copy GTA VC assets into the app's Documents folder, verify ES 3.0 shaders (`#version 300 es`), audio, and touch controls.
