@@ -4951,11 +4951,15 @@ CMenuManager::ProcessUserInput(uint8 goDown, uint8 goUp, uint8 optionSelected, u
                         ControlsManager.InitDefaultControlConfigJoyPad(count);
                     }*/
 #else
+#ifndef IOS
 					if (PSGLOBAL(joy1id) != -1 && glfwJoystickPresent(PSGLOBAL(joy1id))) {
 						int count;
 						glfwGetJoystickButtons(PSGLOBAL(joy1id), &count);
 						ControlsManager.InitDefaultControlConfigJoyPad(count);
 					}
+#else
+	// iOS: touch-only input - no desktop joystick enumeration / auto-configuration.
+#endif
 #endif
 					MousePointerStateHelper.bInvertVertically = true;
 					TheCamera.m_bHeadBob = false;

@@ -54,7 +54,7 @@ void CControllerConfigManager::MakeControllerActionsBlank()
 
 #ifdef RW_GL3
 int MapIdToButtonId(int mapId) {
-#ifndef LIBRW_SDL2
+#if defined(RW_GL3) && !defined(LIBRW_SDL2) && !defined(IOS)
 	switch (mapId) {
 		case GLFW_GAMEPAD_BUTTON_A: // Cross
 			return 2;
@@ -92,7 +92,7 @@ int MapIdToButtonId(int mapId) {
 		default:
 			return 0;
 	}
-#else
+#elif defined(LIBRW_SDL2)
     switch (mapId) {
         case SDL_CONTROLLER_BUTTON_A: // Cross
             return 2;
@@ -130,6 +130,10 @@ int MapIdToButtonId(int mapId) {
         default:
             return 0;
     }
+#else
+	// iOS: touch-only input - there is no GLFW/SDL gamepad button id space here.
+	(void)mapId;
+	return 0;
 #endif
 }
 #endif
@@ -2854,10 +2858,12 @@ void CControllerConfigManager::UpdateJoyButtonState(int32 padnumber)
 #elif defined RW_GL3
 	if (m_NewState.isGamepad) {
 		for (int32 i = 0; i < MAX_BUTTONS; i++) {
-#ifndef LIBRW_SDL2
+#if defined(RW_GL3) && !defined(LIBRW_SDL2) && !defined(IOS)
 			if (i == GLFW_GAMEPAD_BUTTON_GUIDE)
-#else
+#elif defined(LIBRW_SDL2)
             if (i == SDL_CONTROLLER_BUTTON_GUIDE)
+#else
+			if (i < 0)	// iOS: touch-only input - no gamepad GUIDE button to skip
 #endif
 				continue;
 

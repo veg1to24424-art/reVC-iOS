@@ -297,7 +297,7 @@ int cachedButtonNum = -1;
 
 wchar* DetectJoystickDraw(bool* disabled, bool userHovering) {
 
-#if defined RW_GL3 && !defined LIBRW_SDL2
+#if defined RW_GL3 && !defined LIBRW_SDL2 && !defined(IOS)
 	int numButtons;
 	int found = -1;
 	const char *joyname;
@@ -328,6 +328,10 @@ wchar* DetectJoystickDraw(bool* disabled, bool userHovering) {
 		}
 	}
 	if (PSGLOBAL(joy1id) == -1)
+#elif defined(IOS)
+	// iOS: touch-only input - there is no desktop joystick to auto-detect.
+	(void)userHovering;
+	if (true)
 #elif defined XINPUT
 	int found = -1;
 	XINPUT_STATE xstate;

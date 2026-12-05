@@ -871,12 +871,16 @@ CMouseControllerState CMousePointerStateHelper::GetMouseSetUp()
 	}
 #else
 	// It seems there is no way to get number of buttons on mouse, so assign all buttons if we have mouse.
-#if !defined(LIBRW_SDL2)
+#if defined(RW_GL3) && !defined(LIBRW_SDL2) && !defined(IOS)
     double xpos = 1.0f, ypos;
 	glfwGetCursorPos(PSGLOBAL(window), &xpos, &ypos);
-#else
+#elif defined(LIBRW_SDL2)
     int xpos = 1, ypos;
     SDL_GetMouseState(&xpos, &ypos);
+#else
+	// iOS: no mouse hardware - touch input is applied in CPad::UpdatePads via IOS_GetPad*.
+	// Report "no cursor" so none of the mouse buttons below are set.
+	double xpos = 0.0f;
 #endif
 	if (xpos != 0.f) {
 		state.MMB = true;
@@ -938,6 +942,9 @@ void CPad::UpdateMouse()
 		}
 	}
 #else
+#ifndef IOS
+	// Desktop only: cursor + button polling via GLFW (or SDL2). iOS has no mouse or
+	// cursor; touch input is applied in CPad::UpdatePads through IOS_GetPad*.
 	if ( IsForegroundApp() && PSGLOBAL(cursorIsInWindow) )
 	{
 #ifdef LIBRW_SDL2
@@ -1007,6 +1014,9 @@ void CPad::UpdateMouse()
 		OldMouseControllerState = NewMouseControllerState;
 		NewMouseControllerState = PCTempMouseControllerState;
 	}
+#else
+	// iOS: no desktop mouse/cursor to poll - touch state comes from IOS_GetPad*.
+#endif
 #endif
 }
 
