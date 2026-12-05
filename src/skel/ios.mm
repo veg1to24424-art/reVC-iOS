@@ -152,6 +152,14 @@ const char *_psGetUserFilesFolder()
 // on every device the app supports.
 size_t _dwMemAvailPhys = (size_t)512 * 1024 * 1024;
 
+// Declared in src/skel/crossplatform.h (line 70, non-Windows branch) as
+// `extern long _dwOperatingSystemVersion;` and consumed by
+// CControllerConfigManager::InitDefaultControlConfiguration().
+long _dwOperatingSystemVersion = 0;
+
+// Declared in src/skel/crossplatform.h (line 122) as `extern RwUInt32 gGameState;`.
+RwUInt32 gGameState = 0;
+
 // ---------------------------------------------------------------------------
 //  Screen-space drawing for the touch overlay (OpenGL ES 3.0)
 // ---------------------------------------------------------------------------
