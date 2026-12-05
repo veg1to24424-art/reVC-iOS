@@ -16,6 +16,18 @@ jobs:
         with:
           submodules: recursive
 
+      - name: Apply librw iOS patch
+        run: git -C vendor/librw apply ../../cmake/ios/librw-ios.patch
+
+      - name: Build static arm64 mpg123 for iOS
+        run: |
+          curl -L https://mpg123.de/download/mpg123-1.32.6.tar.bz2 -o "$RUNNER_TEMP/mpg123.tar.bz2"
+          tar -xjf "$RUNNER_TEMP/mpg123.tar.bz2" -C "$RUNNER_TEMP"
+          cd "$RUNNER_TEMP"/mpg123-*
+          ./configure --host=arm64-apple-darwin --prefix="$RUNNER_TEMP/mpg123-ios" CC="xcrun -sdk iphoneos clang -arch arm64 -isysroot $(xcrun --sdk iphoneos --show-sdk-path) -miphoneos-version-min=13.0" --disable-shared --enable-static --with-cpu=generic
+          make -j$(sysctl -n hw.ncpu)
+          make install
+
       - name: Configure CMake (iOS arm64)
         run: |
           cmake -B build-ios -G Xcode \
@@ -23,7 +35,8 @@ jobs:
             -DCMAKE_OSX_ARCHITECTURES=arm64 \
             -DCMAKE_OSX_DEPLOYMENT_TARGET=13.0 \
             -DREVC_AUDIO=OAL \
-            -DREVC_WITH_LIBSNDFILE=OFF
+            -DREVC_WITH_LIBSNDFILE=OFF \
+            -DREVC_IOS_MPG123_ROOT="$RUNNER_TEMP/mpg123-ios"
 
       - name: Build reVC (Release, unsigned)
         run: |

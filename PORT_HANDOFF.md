@@ -24,7 +24,7 @@
 - [x] **`vendor/librw/src/CMakeLists.txt`:** Patched to bypass desktop `find_package(glfw3)` and `find_package(OpenGL)` failures on iOS.
 - [x] **`src/skel/ios.mm`:** Complete iOS platform layer implementing `ps*` platform hooks (`platform.h`), `RsEventHandler` lifecycle loop, ES 3.0 graphics context, and virtual touch overlay interface.
 - [x] **`src/core/Pad.cpp` (Lines 1703–1800):** Added `#if defined(IOS)` block in `CPad::UpdatePads` reading `IOS_GetPadAxisX/Y()` and `IOS_IsPadButtonDown()`.
-- [x] **`.github/workflows/ios-build.yml`:** Created GitHub Actions workflow for automated `macos-latest` Xcode/CMake iOS `arm64` build (`CODE_SIGNING_ALLOWED=NO`) and `reVC-iOS.ipa` artifact upload.
+- [x] **`.github/workflows/ios-build.yml`:** Updated workflow to apply `cmake/ios/librw-ios.patch`, cross-compile static `arm64` `mpg123` into `$RUNNER_TEMP/mpg123-ios`, pass `-DREVC_IOS_MPG123_ROOT`, and removed all non-iOS workflow `.yml` files.
 
 ## 5. Next Immediate Actions (Execute Strictly in Order)
 1. **Complete `src/skel/ios.mm`:** Read ONLY `src/skel/platform.h` (lines 1–120). Replace assumed `OS_*`/`OSET_*` calls in `src/skel/ios.mm` with the exact `ps*` platform functions and `RsEventHandler` loop. Update `PORT_HANDOFF.md` & `CHANGELOG.md`.

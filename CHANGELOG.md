@@ -1,3 +1,5 @@
+- **.github/workflows/ios-build.yml:** Added `librw-ios.patch` application, static `arm64` `mpg123` cross-compilation into `$RUNNER_TEMP/mpg123-ios`, `-DREVC_IOS_MPG123_ROOT` CMake flag, and deleted all other `.yml` workflows in `.github/workflows/`.
+
 - **.github/workflows/ios-build.yml:** Created GitHub Actions workflow on `macos-latest` to build `reVC` for iOS `arm64` (`CODE_SIGNING_ALLOWED=NO`), package `Payload/reVC.app` into `reVC-iOS.ipa`, and upload as an artifact.
 
 - **src/core/Pad.cpp:** Added `#if defined(IOS)` touch input hook in `CPad::UpdatePads` mapping `IOS_GetPadAxisX/Y()` and `IOS_IsPadButtonDown()` to `GetPad(0)->NewState`.
