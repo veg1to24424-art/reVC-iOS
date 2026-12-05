@@ -1,0 +1,32 @@
+# reVC Native iOS Port — Active Agent State & Guardrails
+
+## 1. Mission & Target
+- **Goal:** Compile `reVC` (GTA Vice City decompilation, `miami` branch) into an unsigned iOS `arm64` `.ipa` sideloadable via AltStore/SideStore, playable with on-screen touch controls.
+- **Repository:** `https://github.com` (forked from `mrxenginner/reVC`).
+- **Build Environment:** User is on Windows without Xcode. **All compilation and `.ipa` packaging MUST run via GitHub Actions (`macos-latest`).**
+
+## 2. Architecture Decisions (Do NOT Deviate)
+1. **Graphics (`OpenGL ES 3.0`):** Reuse `vendor/librw`'s existing `GL3` backend wired to iOS `CAEAGLLayer` + `EAGLContext` (`kEAGLRenderingAPIOpenGLES3`). **NEVER write a Metal renderer.**
+2. **Audio (`OpenAL`):** Use `REVC_AUDIO=OAL` linked against Apple's built-in `OpenAL.framework` (`REVC_WITH_LIBSNDFILE=OFF`).
+3. **Controls (`UIKit -> CPad`):** Transparent native `IOSOverlay` touch view in `src/skel/ios.mm` mapped directly into `CPad::NewState` inside `src/core/Pad.cpp`.
+4. **Core Game Isolation:** Do not modify core gameplay logic unless wrapped in `#if defined(IOS)`.
+
+## 3. Strict Token-Saving & Execution Rules (MANDATORY)
+- **NO REPO SCANS:** Never run directory listings or broad searches across `src/` or `vendor/`. Only read explicitly named files and line ranges.
+- **INCREMENTAL STATE UPDATES:** Update **both** `PORT_HANDOFF.md` (Section 4) and `CHANGELOG.md` **immediately after completing each individual file edit**—never wait until the end of a multi-file prompt, in case a free-tier API limit cuts the session short.
+- **CRASH / RATE-LIMIT RECOVERY:** If a previous session was interrupted mid-task, run `git status` and `git diff --stat` first to verify disk state, sync both `.md` files, and continue from the first unchecked item in Section 5.
+- **CHANGELOG DISCIPLINE:** Do not read `CHANGELOG.md` on routine tasks unless debugging a regression; only append concise file-level entries to it.
+
+## 4. Current File Status
+- [x] **Repo & Submodules:** `miami` branch cloned; `vendor/librw` initialized.
+- [x] **`cmake/ios/IOSFunctions.cmake` & `cmake/ios/Info.plist.in`:** Created iOS CMake dependency/target helpers (`REVC_IOS_GLFW_SHIM` enabled) and landscape iOS bundle `Info.plist`.
+- [x] **Root `CMakeLists.txt` & `src/CMakeLists.txt`:** Configured `CMAKE_SYSTEM_NAME STREQUAL "iOS"`, gated off macOS Homebrew dylib checks, set `MACOSX_BUNDLE`, and added `src/skel/ios.mm`.
+- [x] **`vendor/librw/src/CMakeLists.txt`:** Patched to bypass desktop `find_package(glfw3)` and `find_package(OpenGL)` failures on iOS.
+- [x] **`src/skel/ios.mm`:** Complete iOS platform layer implementing `ps*` platform hooks (`platform.h`), `RsEventHandler` lifecycle loop, ES 3.0 graphics context, and virtual touch overlay interface.
+- [x] **`src/core/Pad.cpp` (Lines 1703–1800):** Added `#if defined(IOS)` block in `CPad::UpdatePads` reading `IOS_GetPadAxisX/Y()` and `IOS_IsPadButtonDown()`.
+- [x] **`.github/workflows/ios-build.yml`:** Created GitHub Actions workflow for automated `macos-latest` Xcode/CMake iOS `arm64` build (`CODE_SIGNING_ALLOWED=NO`) and `reVC-iOS.ipa` artifact upload.
+
+## 5. Next Immediate Actions (Execute Strictly in Order)
+1. **Complete `src/skel/ios.mm`:** Read ONLY `src/skel/platform.h` (lines 1–120). Replace assumed `OS_*`/`OSET_*` calls in `src/skel/ios.mm` with the exact `ps*` platform functions and `RsEventHandler` loop. Update `PORT_HANDOFF.md` & `CHANGELOG.md`.
+2. **Hook Touch Controls in `src/core/Pad.cpp`:** Read ONLY `src/core/Pad.cpp` (lines 1703–1800). Add `#if defined(IOS)` block inside `CPad::UpdatePads` mapping `IOS_GetPad*` states to `pad.NewState`. Update `PORT_HANDOFF.md` & `CHANGELOG.md`.
+3. **Create Cloud Build Workflow (`.github/workflows/ios-build.yml`):** Create workflow running on `macos-latest` (on push to `miami` and `workflow_dispatch`), checking out submodules recursively, building `reVC` for iOS `arm64` (`CODE_SIGNING_ALLOWED=NO`), packaging `Payload/reVC.app` into `reVC-iOS.ipa`, and uploading as an artifact. Update `PORT_HANDOFF.md` & `CHANGELOG.md`.

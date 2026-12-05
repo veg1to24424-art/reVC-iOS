@@ -1761,6 +1761,26 @@ void CPad::UpdatePads(void)
 	NewKeyState = TempKeyState;
 #endif
 #endif
+
+#if defined(IOS)
+	extern int16 IOS_GetPadAxisX(void);
+	extern int16 IOS_GetPadAxisY(void);
+	extern bool IOS_IsPadButtonDown(int button);
+
+	CPad *pad = GetPad(0);
+	int16 axisX = IOS_GetPadAxisX();
+	int16 axisY = IOS_GetPadAxisY();
+	if (axisX != 0) pad->NewState.LeftStickX = axisX;
+	if (axisY != 0) pad->NewState.LeftStickY = axisY;
+
+	if (IOS_IsPadButtonDown(0)) pad->NewState.Cross = 255;
+	if (IOS_IsPadButtonDown(1)) pad->NewState.Circle = 255;
+	if (IOS_IsPadButtonDown(2)) pad->NewState.Square = 255;
+	if (IOS_IsPadButtonDown(3)) pad->NewState.Triangle = 255;
+	if (IOS_IsPadButtonDown(4)) pad->NewState.Start = 255;
+	if (IOS_IsPadButtonDown(5)) pad->NewState.LeftShoulder1 = 255;
+	if (IOS_IsPadButtonDown(6)) pad->NewState.RightShoulder1 = 255;
+#endif
 }
 
 void CPad::ProcessPCSpecificStuff(void)

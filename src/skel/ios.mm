@@ -1,0 +1,1078 @@
+// ============================================================================
+//  src/skel/ios.mm  --  iOS (arm64) platform layer for reVC, OpenGL ES 3.0
+// ============================================================================
+//
+//  Sibling of src/skel/glfw/glfw.cpp, src/skel/sdl2/sdl2.cpp and
+//  src/skel/win/win.cpp. CMake selects this file when CMAKE_SYSTEM_NAME is
+//  "iOS" (see cmake/ios/IOSFunctions.cmake and src/CMakeLists.txt).
+//
+//  It supplies:
+//    * a UIApplicationMain() entry point and app delegate,
+//    * a UIView whose backing layer is a CAEAGLLayer, driven by an
+//      EAGLContext created with kEAGLRenderingAPIOpenGLES3,
+//    * a dedicated game thread that owns the EAGL context and runs the
+//      skeleton's OS_Application* loop,
+//    * the faked screen framebuffer that librw's GL3 backend renders into,
+//    * an on-screen joystick plus action buttons, drawn with ES 3.0.
+//
+//  Configure with:
+//    cmake -G Xcode -B build-ios -DCMAKE_SYSTEM_NAME=iOS \
+//          -DCMAKE_OSX_SYSROOT=iphoneos -DCMAKE_OSX_ARCHITECTURES=arm64 \
+//          -DCMAKE_OSX_DEPLOYMENT_TARGET=12.0
+//
+//  If src/skel/skeleton.cpp already owns main() and the OS_Application* layer
+//  (as it does for the desktop builds), configure with
+//  -DIOS_EXTERNAL_SKELETON=ON; this file then only provides the
+//  window/GL/input layer and the game is started by the skeleton itself.
+// ============================================================================
+
+#if defined(IOS)
+
+#include <cstdio>
+#include <cstdlib>
+#include <cstring>
+#include <cmath>
+#include <cstddef>
+#include <ctime>
+#include <vector>
+
+#include <sys/time.h>
+#include <pthread.h>
+#include <dlfcn.h>
+
+#include "crossplatform.h"
+#include "platform.h"
+
+#import <UIKit/UIKit.h>
+#import <QuartzCore/QuartzCore.h>
+#include <OpenGLES/ES3/gl.h>
+#include <OpenGLES/ES3/glext.h>
+
+// ---------------------------------------------------------------------------
+//  Pad state handed to the game
+// ---------------------------------------------------------------------------
+
+// Button identifiers. These mirror the logical actions reVC's CPad maps onto
+// the keyboard when the desktop backends are used.
+enum IOSPadButton {
+    IOS_PADBTN_FIRE = 0,   // shoot / attack
+    IOS_PADBTN_JUMP,       // jump / handbrake
+    IOS_PADBTN_SPRINT,     // sprint / accelerate
+    IOS_PADBTN_ENTEREXIT,  // enter or leave a vehicle
+    IOS_PADBTN_CAMERA,     // cycle camera mode
+    IOS_PADBTN_HORN,       // horn / look behind
+    IOS_PADBTN_COUNT
+};
+
+struct IOSPadState {
+    float axisX;               // -1 (left) .. 1 (right)
+    float axisY;               // -1 (down) .. 1 (up)
+    bool  buttons[IOS_PADBTN_COUNT];
+    bool  connected;           // always true, kept for symmetry with gamepads
+};
+
+static IOSPadState gPadState;
+static pthread_mutex_t gPadMutex = PTHREAD_MUTEX_INITIALIZER;
+
+// Wall clock helper used by the frame loop and by OS_TimeAccurate().
+static double IOS_WallTime(void)
+{
+    struct timeval tv;
+    gettimeofday(&tv, __null);
+    return (double)tv.tv_sec + (double)tv.tv_usec / 1000000.0;
+}
+
+extern "C" {
+
+const IOSPadState *IOS_GetPadState(void)
+{
+    return &gPadState;
+}
+
+float IOS_GetPadAxisX(void)
+{
+    return gPadState.axisX;
+}
+
+float IOS_GetPadAxisY(void)
+{
+    return gPadState.axisY;
+}
+
+int IOS_IsPadButtonDown(int button)
+{
+    if (button < 0 || button >= IOS_PADBTN_COUNT)
+        return 0;
+    return gPadState.buttons[button] ? 1 : 0;
+}
+
+}
+
+// ---------------------------------------------------------------------------
+//  Screen-space drawing for the touch overlay (OpenGL ES 3.0)
+// ---------------------------------------------------------------------------
+
+static const char *kUIVertexShader =
+    "#version 300 es\n"
+    "layout(location = 0) in vec2 aPos;\n"
+    "layout(location = 1) in vec4 aColor;\n"
+    "out vec4 vColor;\n"
+    "void main() {\n"
+    "    gl_Position = vec4(aPos, 0.0, 1.0);\n"
+    "    vColor = aColor;\n"
+    "}\n";
+
+static const char *kUIFragmentShader =
+    "#version 300 es\n"
+    "precision mediump float;\n"
+    "in vec4 vColor;\n"
+    "out vec4 oColor;\n"
+    "void main() {\n"
+    "    oColor = vColor;\n"
+    "}\n";
+
+struct UIVertex {
+    GLfloat x, y;
+    GLfloat r, g, b, a;
+};
+
+// Batched renderer for the overlay. Geometry is expressed in pixels with the
+// origin at the top left, exactly like -[UITouch locationInView:], and is
+// converted to clip space in pushTriangle.
+@interface IOSOverlay : NSObject
+{
+    GLuint  _program;
+    GLuint  _vao;
+    GLuint  _vbo;
+    GLsizei _vboCapacity;
+    CGFloat _width;
+    CGFloat _height;
+    std::vector<UIVertex> _verts;
+}
+- (BOOL)setup;
+- (void)teardown;
+- (void)beginFrameWithWidth:(CGFloat)width height:(CGFloat)height;
+- (void)rectX:(CGFloat)x y:(CGFloat)y w:(CGFloat)w h:(CGFloat)h
+            r:(CGFloat)r g:(CGFloat)g b:(CGFloat)b a:(CGFloat)a;
+- (void)discX:(CGFloat)x y:(CGFloat)y radius:(CGFloat)radius
+            r:(CGFloat)r g:(CGFloat)g b:(CGFloat)b a:(CGFloat)a;
+- (void)present;
+@end
+
+static GLuint IOS_CompileShader(GLenum type, const char *source)
+{
+    GLuint shader = glCreateShader(type);
+    if (shader == 0)
+        return 0;
+    glShaderSource(shader, 1, &source, __null);
+    glCompileShader(shader);
+
+    GLint status = GL_FALSE;
+    glGetShaderiv(shader, GL_COMPILE_STATUS, &status);
+    if (status != GL_TRUE) {
+        GLint logLength = 0;
+        glGetShaderiv(shader, GL_INFO_LOG_LENGTH, &logLength);
+        if (logLength > 0) {
+            std::vector<char> log((size_t)logLength + 1, 0);
+            glGetShaderInfoLog(shader, logLength, __null, &log[0]);
+            fprintf(stderr, "[ios] shader compile failed: %s\n", &log[0]);
+        }
+        glDeleteShader(shader);
+        return 0;
+    }
+    return shader;
+}
+
+static const CGFloat kTwoPi = 6.28318530717958647692;
+
+// Forward declaration so the batching helpers below can be defined in any order.
+@interface IOSOverlay ()
+- (void)pushTriangleA:(CGPoint)a b:(CGPoint)b c:(CGPoint)c
+                    r:(CGFloat)r g:(CGFloat)g bl:(CGFloat)bl al:(CGFloat)al;
+@end
+
+@implementation IOSOverlay
+
+- (BOOL)setup
+{
+    GLuint vs = IOS_CompileShader(GL_VERTEX_SHADER, kUIVertexShader);
+    GLuint fs = IOS_CompileShader(GL_FRAGMENT_SHADER, kUIFragmentShader);
+    if (vs == 0 || fs == 0) {
+        if (vs) glDeleteShader(vs);
+        if (fs) glDeleteShader(fs);
+        return NO;
+    }
+
+    _program = glCreateProgram();
+    glAttachShader(_program, vs);
+    glAttachShader(_program, fs);
+    glBindAttribLocation(_program, 0, "aPos");
+    glBindAttribLocation(_program, 1, "aColor");
+    glLinkProgram(_program);
+    glDeleteShader(vs);
+    glDeleteShader(fs);
+
+    GLint linked = GL_FALSE;
+    glGetProgramiv(_program, GL_LINK_STATUS, &linked);
+    if (linked != GL_TRUE) {
+        fprintf(stderr, "[ios] touch overlay program failed to link\n");
+        glDeleteProgram(_program);
+        _program = 0;
+        return NO;
+    }
+
+    glGenVertexArrays(1, &_vao);
+    glGenBuffers(1, &_vbo);
+    glBindVertexArray(_vao);
+    glBindBuffer(GL_ARRAY_BUFFER, _vbo);
+    glEnableVertexAttribArray(0);
+    glVertexAttribPointer(0, 2, GL_FLOAT, GL_FALSE, sizeof(UIVertex),
+                          (const void *)offsetof(UIVertex, x));
+    glEnableVertexAttribArray(1);
+    glVertexAttribPointer(1, 4, GL_FLOAT, GL_FALSE, sizeof(UIVertex),
+                          (const void *)offsetof(UIVertex, r));
+    glBindVertexArray(0);
+    _vboCapacity = 0;
+    return YES;
+}
+
+- (void)teardown
+{
+    if (_vbo) glDeleteBuffers(1, &_vbo);
+    if (_vao) glDeleteVertexArrays(1, &_vao);
+    if (_program) glDeleteProgram(_program);
+    _vbo = 0;
+    _vao = 0;
+    _program = 0;
+}
+
+- (void)beginFrameWithWidth:(CGFloat)width height:(CGFloat)height
+{
+    _width = width > 0.0 ? width : 1.0;
+    _height = height > 0.0 ? height : 1.0;
+    _verts.clear();
+}
+
+- (void)pushTriangleA:(CGPoint)a b:(CGPoint)b c:(CGPoint)c
+                    r:(CGFloat)r g:(CGFloat)g bl:(CGFloat)bl al:(CGFloat)al
+{
+    const CGPoint pts[3] = { a, b, c };
+    for (int i = 0; i < 3; i++) {
+        UIVertex v;
+        v.x = (GLfloat)(pts[i].x / _width * 2.0 - 1.0);
+        v.y = (GLfloat)(1.0 - pts[i].y / _height * 2.0);
+        v.r = (GLfloat)r;
+        v.g = (GLfloat)g;
+        v.b = (GLfloat)bl;
+        v.a = (GLfloat)al;
+        _verts.push_back(v);
+    }
+}
+
+- (void)rectX:(CGFloat)x y:(CGFloat)y w:(CGFloat)w h:(CGFloat)h
+            r:(CGFloat)r g:(CGFloat)g b:(CGFloat)b a:(CGFloat)a
+{
+    CGPoint p0 = CGPointMake(x, y);
+    CGPoint p1 = CGPointMake(x + w, y);
+    CGPoint p2 = CGPointMake(x + w, y + h);
+    CGPoint p3 = CGPointMake(x, y + h);
+    [self pushTriangleA:p0 b:p1 c:p2 r:r g:g bl:b al:a];
+    [self pushTriangleA:p0 b:p2 c:p3 r:r g:g bl:b al:a];
+}
+
+- (void)discX:(CGFloat)x y:(CGFloat)y radius:(CGFloat)radius
+            r:(CGFloat)r g:(CGFloat)g b:(CGFloat)b a:(CGFloat)a
+{
+    const int segments = 32;
+    const CGFloat step = kTwoPi / (CGFloat)segments;
+    CGPoint centre = CGPointMake(x, y);
+    for (int i = 0; i < segments; i++) {
+        CGPoint p0 = CGPointMake(x + cosf((float)(i * step)) * radius,
+                                 y + sinf((float)(i * step)) * radius);
+        CGPoint p1 = CGPointMake(x + cosf((float)((i + 1) * step)) * radius,
+                                 y + sinf((float)((i + 1) * step)) * radius);
+        [self pushTriangleA:centre b:p0 c:p1 r:r g:g bl:b al:a];
+    }
+}
+
+- (void)present
+{
+    if (_program == 0 || _verts.empty())
+        return;
+
+    glUseProgram(_program);
+    glBindVertexArray(_vao);
+    glBindBuffer(GL_ARRAY_BUFFER, _vbo);
+
+    const GLsizeiptr bytes = (GLsizeiptr)(_verts.size() * sizeof(UIVertex));
+    if ((GLsizei)_verts.size() > _vboCapacity) {
+        glBufferData(GL_ARRAY_BUFFER, bytes, &_verts[0], GL_STREAM_DRAW);
+        _vboCapacity = (GLsizei)_verts.size();
+    } else {
+        glBufferSubData(GL_ARRAY_BUFFER, 0, bytes, &_verts[0]);
+    }
+
+    glDisable(GL_DEPTH_TEST);
+    glDisable(GL_CULL_FACE);
+    glDisable(GL_SCISSOR_TEST);
+    glEnable(GL_BLEND);
+    glBlendFunc(GL_SRC_ALPHA, GL_ONE_MINUS_SRC_ALPHA);
+    glDrawArrays(GL_TRIANGLES, 0, (GLsizei)_verts.size());
+
+    glBindVertexArray(0);
+    glUseProgram(0);
+    _verts.clear();
+}
+
+@end
+
+// ---------------------------------------------------------------------------
+//  On-screen controls
+// ---------------------------------------------------------------------------
+
+enum {
+    IOS_WIDGET_JOYSTICK = 0,
+    IOS_WIDGET_FIRE,
+    IOS_WIDGET_JUMP,
+    IOS_WIDGET_SPRINT,
+    IOS_WIDGET_ENTEREXIT,
+    IOS_WIDGET_CAMERA,
+    IOS_WIDGET_COUNT
+};
+
+struct IOSWidget {
+    int     button;   // IOS_PADBTN_* or -1 for the joystick
+    CGFloat cx, cy;   // centre, in points
+    CGFloat radius;   // radius, in points
+    bool    down;
+};
+
+// The view whose backing layer is the CAEAGLLayer. It owns the ES 3.0 context,
+// the fake screen framebuffer that librw renders into, and the touch overlay.
+@interface IOSGameView : UIView
+{
+@public
+    EAGLContext *_context;
+    GLuint       _framebuffer;
+    GLuint       _colorRenderbuffer;
+    GLint        _backingWidth;
+    GLint        _backingHeight;
+    IOSOverlay  *_overlay;
+    IOSWidget    _widgets[IOS_WIDGET_COUNT];
+    CGFloat      _knobX;   // joystick knob, points
+    CGFloat      _knobY;
+    NSMutableDictionary *_touchOwners;   // NSValue(UITouch *) -> NSNumber(widget)
+}
+@property (nonatomic, readonly) EAGLContext *context;
+
+// All four must be called with _context already current on the calling thread.
+- (BOOL)setupGraphics;
+- (void)teardownGraphics;
+- (void)layoutTouchControls;
+- (void)drawTouchControls;
+- (void)presentRenderbuffer;
+
+// Bind the framebuffer librw should render into and set the viewport.
+- (void)bindScreenFramebuffer;
+@end
+
+@implementation IOSGameView
+
++ (Class)layerClass
+{
+    return [CAEAGLLayer class];
+}
+
+- (instancetype)initWithFrame:(CGRect)frame
+{
+    self = [super initWithFrame:frame];
+    if (self) {
+        CAEAGLLayer *eaglLayer = (CAEAGLLayer *)self.layer;
+        eaglLayer.opaque = YES;
+        eaglLayer.drawableProperties = @{
+            (NSString *)kEAGLDrawablePropertyRetainedBacking : @NO,
+            (NSString *)kEAGLDrawablePropertyColorFormat :
+                (NSString *)kEAGLColorFormatRGBA8
+        };
+
+        self.multipleTouchEnabled = YES;
+        self.exclusiveTouch = NO;
+        self.contentMode = UIViewContentModeCenter;
+        self.opaque = YES;
+
+        _touchOwners = [NSMutableDictionary dictionary];
+
+        for (int i = 0; i < IOS_WIDGET_COUNT; i++) {
+            _widgets[i].button = -1;
+            _widgets[i].down = false;
+        }
+        _widgets[IOS_WIDGET_FIRE].button      = IOS_PADBTN_FIRE;
+        _widgets[IOS_WIDGET_JUMP].button      = IOS_PADBTN_JUMP;
+        _widgets[IOS_WIDGET_SPRINT].button    = IOS_PADBTN_SPRINT;
+        _widgets[IOS_WIDGET_ENTEREXIT].button = IOS_PADBTN_ENTEREXIT;
+        _widgets[IOS_WIDGET_CAMERA].button    = IOS_PADBTN_CAMERA;
+    }
+    return self;
+}
+
+- (EAGLContext *)context
+{
+    return _context;
+}
+
+// Creates the ES 3.0 context, the drawable storage and the fake screen
+// framebuffer. Must run on the thread that will own the context.
+- (BOOL)setupGraphics
+{
+    if (_context == nil) {
+        _context = [[EAGLContext alloc] initWithAPI:kEAGLRenderingAPIOpenGLES3];
+        if (_context == nil) {
+            fprintf(stderr, "[ios] kEAGLRenderingAPIOpenGLES3 unavailable\n");
+            return NO;
+        }
+    }
+    if (![EAGLContext setCurrentContext:_context]) {
+        fprintf(stderr, "[ios] failed to make the EAGL context current\n");
+        return NO;
+    }
+
+    glGenFramebuffers(1, &_framebuffer);
+    glGenRenderbuffers(1, &_colorRenderbuffer);
+    glBindFramebuffer(GL_FRAMEBUFFER, _framebuffer);
+    glBindRenderbuffer(GL_RENDERBUFFER, _colorRenderbuffer);
+
+    if (![_context renderbufferStorage:GL_RENDERBUFFER
+                          fromDrawable:(CAEAGLLayer *)self.layer]) {
+        fprintf(stderr, "[ios] renderbufferStorage failed\n");
+        return NO;
+    }
+    glFramebufferRenderbuffer(GL_FRAMEBUFFER, GL_COLOR_ATTACHMENT0,
+                              GL_RENDERBUFFER, _colorRenderbuffer);
+    glGetRenderbufferParameteriv(GL_RENDERBUFFER, GL_RENDERBUFFER_WIDTH,
+                                 &_backingWidth);
+    glGetRenderbufferParameteriv(GL_RENDERBUFFER, GL_RENDERBUFFER_HEIGHT,
+                                 &_backingHeight);
+
+    if (glCheckFramebufferStatus(GL_FRAMEBUFFER) != GL_FRAMEBUFFER_COMPLETE) {
+        fprintf(stderr, "[ios] screen framebuffer is incomplete\n");
+        return NO;
+    }
+
+    _overlay = [[IOSOverlay alloc] init];
+    if (![_overlay setup])
+        _overlay = nil;
+
+    [self bindScreenFramebuffer];
+    glClearColor(0.0f, 0.0f, 0.0f, 1.0f);
+    glClear(GL_COLOR_BUFFER_BIT | GL_DEPTH_BUFFER_BIT);
+
+    [self layoutTouchControls];
+    return YES;
+}
+
+- (void)teardownGraphics
+{
+    [_overlay teardown];
+    _overlay = nil;
+    if (_colorRenderbuffer) glDeleteRenderbuffers(1, &_colorRenderbuffer);
+    if (_framebuffer) glDeleteFramebuffers(1, &_framebuffer);
+    _colorRenderbuffer = 0;
+    _framebuffer = 0;
+}
+
+- (void)bindScreenFramebuffer
+{
+    glBindFramebuffer(GL_FRAMEBUFFER, _framebuffer);
+    glViewport(0, 0, _backingWidth, _backingHeight);
+}
+
+- (void)presentRenderbuffer
+{
+    glBindRenderbuffer(GL_RENDERBUFFER, _colorRenderbuffer);
+    [_context presentRenderbuffer:GL_RENDERBUFFER];
+}
+
+// Places the widgets relative to the current bounds so the layout adapts to
+// the device and the current orientation.
+- (void)layoutTouchControls
+{
+    const CGRect bounds = self.bounds;
+    const CGFloat w = bounds.size.width;
+    const CGFloat h = bounds.size.height;
+    if (w <= 0.0 || h <= 0.0)
+        return;
+
+    const CGFloat unit = h * 0.115;   // base action-button radius
+    const CGFloat pad = 24.0;
+
+    IOSWidget &joy = _widgets[IOS_WIDGET_JOYSTICK];
+    joy.radius = unit * 1.5;
+    joy.cx = pad + joy.radius;
+    joy.cy = h - pad - joy.radius;
+    _knobX = joy.cx;
+    _knobY = joy.cy;
+
+    IOSWidget &fire = _widgets[IOS_WIDGET_FIRE];
+    fire.radius = unit * 1.15;
+    fire.cx = w - pad - fire.radius;
+    fire.cy = h - pad - fire.radius;
+
+    IOSWidget &jump = _widgets[IOS_WIDGET_JUMP];
+    jump.radius = unit * 0.80;
+    jump.cx = w - pad - unit * 2.9;
+    jump.cy = h - pad - unit * 1.9;
+
+    IOSWidget &sprint = _widgets[IOS_WIDGET_SPRINT];
+    sprint.radius = unit * 0.75;
+    sprint.cx = w - pad - unit * 0.9;
+    sprint.cy = h - pad - unit * 3.0;
+
+    IOSWidget &enter = _widgets[IOS_WIDGET_ENTEREXIT];
+    enter.radius = unit * 0.70;
+    enter.cx = w - pad - unit * 3.1;
+    enter.cy = h - pad - unit * 0.7;
+
+    IOSWidget &camera = _widgets[IOS_WIDGET_CAMERA];
+    camera.radius = unit * 0.60;
+    camera.cx = w - pad - unit * 1.0;
+    camera.cy = h - pad - unit * 4.6;
+}
+
+@end
+
+// ---------------------------------------------------------------------------
+//  Touch input
+// ---------------------------------------------------------------------------
+
+static NSValue *IOS_TouchKey(UITouch *touch)
+{
+    return [NSValue valueWithPointer:(__bridge const void *)touch];
+}
+
+@interface IOSGameView (TouchInput)
+- (int)widgetIndexAtPoint:(CGPoint)p;
+- (void)publishPadState;
+- (void)releaseTouches:(NSSet<UITouch *> *)touches;
+@end
+
+@implementation IOSGameView (TouchInput)
+
+- (int)widgetIndexAtPoint:(CGPoint)p
+{
+    // Action buttons sit on top of the joystick's catch area.
+    for (int i = IOS_WIDGET_COUNT - 1; i > IOS_WIDGET_JOYSTICK; i--) {
+        const IOSWidget &w = _widgets[i];
+        const CGFloat dx = p.x - w.cx;
+        const CGFloat dy = p.y - w.cy;
+        const CGFloat r = w.radius * 1.35;   // forgiving hit box
+        if (dx * dx + dy * dy <= r * r)
+            return i;
+    }
+
+    const IOSWidget &j = _widgets[IOS_WIDGET_JOYSTICK];
+    const CGFloat dx = p.x - j.cx;
+    const CGFloat dy = p.y - j.cy;
+    const CGFloat r = j.radius * 1.6;        // floating-stick catch area
+    if (dx * dx + dy * dy <= r * r)
+        return IOS_WIDGET_JOYSTICK;
+
+    return -1;
+}
+
+- (void)publishPadState
+{
+    const IOSWidget &joy = _widgets[IOS_WIDGET_JOYSTICK];
+    const CGFloat range = joy.radius * 0.90;
+    const CGFloat dead = joy.radius * 0.18;
+
+    CGFloat dx = _knobX - joy.cx;
+    CGFloat dy = _knobY - joy.cy;
+    const CGFloat len = sqrtf((float)(dx * dx + dy * dy));
+
+    if (len < dead) {
+        dx = 0.0;
+        dy = 0.0;
+        _knobX = joy.cx;
+        _knobY = joy.cy;
+    } else {
+        const CGFloat clamped = len > range ? range : len;
+        const CGFloat nx = dx / len;
+        const CGFloat ny = dy / len;
+        dx = nx * clamped;
+        dy = ny * clamped;
+        _knobX = joy.cx + dx;
+        _knobY = joy.cy + dy;
+    }
+
+    pthread_mutex_lock(&gPadMutex);
+    gPadState.axisX = (float)(dx / range);
+    gPadState.axisY = (float)(-dy / range);   // screen Y grows downwards
+    for (int i = 1; i < IOS_WIDGET_COUNT; i++) {
+        const int button = _widgets[i].button;
+        if (button >= 0 && button < IOS_PADBTN_COUNT)
+            gPadState.buttons[button] = _widgets[i].down;
+    }
+    gPadState.connected = true;
+    pthread_mutex_unlock(&gPadMutex);
+}
+
+- (void)touchesBegan:(NSSet<UITouch *> *)touches withEvent:(UIEvent *)event
+{
+    for (UITouch *touch in touches) {
+        NSValue *key = IOS_TouchKey(touch);
+        if (_touchOwners[key] != nil)
+            continue;
+
+        const int index = [self widgetIndexAtPoint:[touch locationInView:self]];
+        if (index < 0)
+            continue;
+
+        _widgets[index].down = true;
+        _touchOwners[key] = @(index);
+
+        if (index == IOS_WIDGET_JOYSTICK) {
+            _knobX = _widgets[index].cx;
+            _knobY = _widgets[index].cy;
+        }
+    }
+    [self publishPadState];
+}
+
+- (void)touchesMoved:(NSSet<UITouch *> *)touches withEvent:(UIEvent *)event
+{
+    for (UITouch *touch in touches) {
+        NSNumber *owner = _touchOwners[IOS_TouchKey(touch)];
+        if (owner == nil || owner.intValue != IOS_WIDGET_JOYSTICK)
+            continue;
+
+        const CGPoint p = [touch locationInView:self];
+        _knobX = p.x;
+        _knobY = p.y;
+    }
+    [self publishPadState];
+}
+
+- (void)releaseTouches:(NSSet<UITouch *> *)touches
+{
+    for (UITouch *touch in touches) {
+        NSValue *key = IOS_TouchKey(touch);
+        NSNumber *owner = _touchOwners[key];
+        if (owner == nil)
+            continue;
+
+        const int index = owner.intValue;
+        if (index >= 0 && index < IOS_WIDGET_COUNT)
+            _widgets[index].down = false;
+        [_touchOwners removeObjectForKey:key];
+
+        if (index == IOS_WIDGET_JOYSTICK) {
+            _knobX = _widgets[index].cx;
+            _knobY = _widgets[index].cy;
+        }
+    }
+    [self publishPadState];
+}
+
+- (void)touchesEnded:(NSSet<UITouch *> *)touches withEvent:(UIEvent *)event
+{
+    [self releaseTouches:touches];
+}
+
+- (void)touchesCancelled:(NSSet<UITouch *> *)touches withEvent:(UIEvent *)event
+{
+    [self releaseTouches:touches];
+}
+
+- (void)drawTouchControls
+{
+    if (_overlay == nil)
+        return;
+
+    const CGRect bounds = self.bounds;
+    if (bounds.size.width <= 0.0)
+        return;
+    const CGFloat scale = (CGFloat)_backingWidth / bounds.size.width;
+
+    [_overlay beginFrameWithWidth:(CGFloat)_backingWidth
+                          height:(CGFloat)_backingHeight];
+
+    // Joystick: base ring plus knob.
+    {
+        const IOSWidget &joy = _widgets[IOS_WIDGET_JOYSTICK];
+        [_overlay discX:joy.cx * scale y:joy.cy * scale
+                 radius:joy.radius * scale r:1.0 g:1.0 b:1.0 a:0.14];
+        [_overlay discX:_knobX * scale y:_knobY * scale
+                 radius:joy.radius * 0.42 * scale r:1.0 g:1.0 b:1.0 a:0.26];
+    }
+
+    // Action buttons, brighter while held.
+    for (int i = IOS_WIDGET_FIRE; i < IOS_WIDGET_COUNT; i++) {
+        const IOSWidget &w = _widgets[i];
+        const CGFloat alpha = w.down ? 0.58 : 0.22;
+        [_overlay discX:w.cx * scale y:w.cy * scale radius:w.radius * scale
+                      r:1.0 g:1.0 b:1.0 a:alpha];
+    }
+
+    [_overlay present];
+}
+
+@end
+
+// ---------------------------------------------------------------------------
+//  UIKit host
+// ---------------------------------------------------------------------------
+
+@interface IOSGameViewController : UIViewController
+{
+    IOSGameView *_gameView;
+}
+@property (nonatomic, readonly) IOSGameView *gameView;
+@end
+
+@implementation IOSGameViewController
+
+@synthesize gameView = _gameView;
+
+- (void)loadView
+{
+    _gameView = [[IOSGameView alloc] initWithFrame:CGRectMake(0.0, 0.0, 1024.0, 768.0)];
+    _gameView.autoresizingMask =
+        UIViewAutoresizingFlexibleWidth | UIViewAutoresizingFlexibleHeight;
+    _gameView.backgroundColor = [UIColor blackColor];
+    self.view = _gameView;
+}
+
+- (void)viewDidLayoutSubviews
+{
+    [super viewDidLayoutSubviews];
+    // Pure CPU work (no GL), safe from the main thread.
+    [_gameView layoutTouchControls];
+}
+
+- (BOOL)prefersStatusBarHidden
+{
+    return YES;
+}
+
+- (BOOL)prefersHomeIndicatorAutoHidden
+{
+    return YES;
+}
+
+- (BOOL)shouldAutorotate
+{
+    return YES;
+}
+
+- (UIInterfaceOrientationMask)supportedInterfaceOrientations
+{
+    return UIInterfaceOrientationMaskLandscapeLeft |
+           UIInterfaceOrientationMaskLandscapeRight;
+}
+
+- (UIInterfaceOrientation)preferredInterfaceOrientationForPresentation
+{
+    return UIInterfaceOrientationLandscapeRight;
+}
+
+@end
+
+// ---------------------------------------------------------------------------
+//  App delegate + game thread
+// ---------------------------------------------------------------------------
+
+static void *IOS_GameThread(void *arg);
+static volatile bool gIOSQuitRequested = false;
+static volatile bool gIOSPaused = false;
+
+@interface IOSAppDelegate : UIResponder <UIApplicationDelegate>
+@property (nonatomic, strong) UIWindow *window;
+@property (nonatomic, strong) IOSGameViewController *controller;
+@end
+
+@implementation IOSAppDelegate
+
+- (BOOL)application:(UIApplication *)application
+    didFinishLaunchingWithOptions:(NSDictionary *)launchOptions
+{
+    self.controller = [[IOSGameViewController alloc] init];
+
+    self.window = [[UIWindow alloc] initWithFrame:[[UIScreen mainScreen] bounds]];
+    self.window.rootViewController = self.controller;
+    [self.window makeKeyAndVisible];
+
+    // The EAGL context, the screen framebuffer and the entire game loop live on
+    // this thread; UIKit keeps the main thread.
+    pthread_t thread;
+    void *argument = (__bridge void *)self.controller.gameView;
+    if (pthread_create(&thread, __null, IOS_GameThread, argument) != 0) {
+        fprintf(stderr, "[ios] failed to spawn the game thread\n");
+        return NO;
+    }
+    pthread_detach(thread);
+    return YES;
+}
+
+- (void)applicationDidEnterBackground:(UIApplication *)application
+{
+    // platform.h has no OSET_* events; the game thread just parks itself.
+    gIOSPaused = true;
+}
+
+- (void)applicationWillEnterForeground:(UIApplication *)application
+{
+    gIOSPaused = false;
+}
+
+- (void)applicationWillTerminate:(UIApplication *)application
+{
+    gIOSQuitRequested = true;
+    HandleExit();
+}
+
+@end
+
+// Entry point. Exported so an existing skeleton main() can call it instead of
+// defining main() here (configure with -DIOS_EXTERNAL_SKELETON).
+extern "C" int IOS_RunGame(void)
+{
+    return UIApplicationMain(0, __null, __null,
+                             NSStringFromClass([IOSAppDelegate class]));
+}
+
+#if !defined(IOS_EXTERNAL_SKELETON)
+int main(int argc, char *argv[])
+{
+    (void)argc;
+    (void)argv;
+    return IOS_RunGame();
+}
+#endif
+
+// ---------------------------------------------------------------------------
+//  Platform functions implementation (platform.h)
+// ---------------------------------------------------------------------------
+
+extern "C" {
+
+double psTimer(void)
+{
+    return IOS_WallTime();
+}
+
+RwBool psInitialize(void)
+{
+    return TRUE;
+}
+
+void psTerminate(void)
+{
+}
+
+void psCameraShowRaster(RwCamera *camera)
+{
+    (void)camera;
+}
+
+RwBool psCameraBeginUpdate(RwCamera *camera)
+{
+    (void)camera;
+    return TRUE;
+}
+
+RwImage *psGrabScreen(RwCamera *camera)
+{
+    (void)camera;
+    return __null;
+}
+
+void psMouseSetPos(RwV2d *pos)
+{
+    (void)pos;
+}
+
+RwBool psSelectDevice(void)
+{
+    return TRUE;
+}
+
+RwMemoryFunctions *psGetMemoryFunctions(void)
+{
+    return __null;
+}
+
+RwBool psInstallFileSystem(void)
+{
+    return TRUE;
+}
+
+RwBool psNativeTextureSupport(void)
+{
+    return TRUE;
+}
+
+void _InputTranslateShiftKeyUpDown(RsKeyCodes* rs)
+{
+    (void)rs;
+}
+
+long _InputInitialiseMouse(bool exclusive)
+{
+    (void)exclusive;
+    return 0;
+}
+
+void _InputShutdownMouse(void)
+{
+}
+
+bool _InputMouseNeedsExclusive(void)
+{
+    return false;
+}
+
+void _InputInitialiseJoys(void)
+{
+}
+
+void HandleExit(void)
+{
+    RsGlobal.quit = TRUE;
+}
+
+void _psSelectScreenVM(RwInt32 videoMode)
+{
+    (void)videoMode;
+}
+
+void InitialiseLanguage(void)
+{
+}
+
+RwBool _psSetVideoMode(RwInt32 subSystem, RwInt32 videoMode)
+{
+    (void)subSystem;
+    (void)videoMode;
+    return TRUE;
+}
+
+RwChar** _psGetVideoModeList(void)
+{
+    return __null;
+}
+
+RwInt32 _psGetNumVideModes(void)
+{
+    return 1;
+}
+
+}
+
+// ---------------------------------------------------------------------------
+//  Game thread: owns the EAGL context and drives the skeleton
+// ---------------------------------------------------------------------------
+static void *IOS_GameThread(void *arg)
+{
+    IOSGameView *view = (__bridge IOSGameView *)arg;
+
+    @autoreleasepool {
+        if (![view setupGraphics]) {
+            fprintf(stderr, "[ios] could not create the ES 3.0 surface\n");
+            gIOSQuitRequested = true;
+            return __null;
+        }
+
+        const int width = (int)view->_backingWidth;
+        const int height = (int)view->_backingHeight;
+        fprintf(stderr, "[ios] drawable %dx%d\n", width, height);
+
+        RsGlobal.maximumWidth = width;
+        RsGlobal.maximumHeight = height;
+        RsGlobal.width = width;
+        RsGlobal.height = height;
+
+        if (RsEventHandler(rsINITIALIZE, &RsGlobal) == rsEVENTERROR) {
+            fprintf(stderr, "[ios] RsEventHandler(rsINITIALIZE) failed\n");
+            [view teardownGraphics];
+            gIOSQuitRequested = true;
+            return __null;
+        }
+
+        if (RsEventHandler(rsRWINITIALIZE, __null) == rsEVENTERROR) {
+            fprintf(stderr, "[ios] RsEventHandler(rsRWINITIALIZE) failed\n");
+            RsEventHandler(rsTERMINATE, __null);
+            [view teardownGraphics];
+            gIOSQuitRequested = true;
+            return __null;
+        }
+
+        bool quit = false;
+
+        while (!quit && !gIOSQuitRequested && !RsGlobal.quit) {
+            @autoreleasepool {
+                if (gIOSPaused) {
+                    struct timespec req = {0, 100000000}; // 100ms
+                    nanosleep(&req, __null);
+                    continue;
+                }
+
+                [view bindScreenFramebuffer];
+
+                RsEventHandler(rsIDLE, (void *)(intptr_t)true);
+
+                if (RsGlobal.quit)
+                    break;
+
+                [view drawTouchControls];
+                [view presentRenderbuffer];
+            }
+        }
+
+        RsEventHandler(rsRWTERMINATE, __null);
+        RsEventHandler(rsTERMINATE, __null);
+        [view teardownGraphics];
+    }
+
+    return __null;
+}
+
+// ---------------------------------------------------------------------------
+//  Optional GLFW compatibility shim
+// ---------------------------------------------------------------------------
+//
+//  vendor/librw offers its GL3 renderer with either the GLFW or the SDL2
+//  gfxlib (see vendor/librw/CMakeLists.txt) and both resolve GL entry points
+//  through that library. iOS ships neither, so if librw's GL3 backend turns out
+//  to reference GLFW symbols, build with -DREVC_IOS_GLFW_SHIM=ON and they are
+//  satisfied from the OpenGLES framework instead.
+#if defined(REVC_IOS_GLFW_SHIM)
+
+extern "C" {
+
+void *glfwGetProcAddress(const char *name)
+{
+    static void *image = __null;
+    if (image == __null) {
+        image = dlopen("/System/Library/Frameworks/OpenGLES.framework/OpenGLES",
+                       RTLD_LAZY | RTLD_LOCAL);
+    }
+    if (image == __null || name == __null)
+        return __null;
+    return dlsym(image, name);
+}
+
+void glfwSwapInterval(int interval)
+{
+    (void)interval;
+}
+
+double glfwGetTime(void)
+{
+    return IOS_WallTime();
+}
+
+}
+
+#endif
+
+#endif // defined(IOS)

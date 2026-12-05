@@ -1,0 +1,43 @@
+name: Build reVC iOS
+
+on:
+  push:
+    branches:
+      - miami
+  workflow_dispatch:
+
+jobs:
+  build-ios:
+    runs-on: macos-latest
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+        with:
+          submodules: recursive
+
+      - name: Configure CMake (iOS arm64)
+        run: |
+          cmake -B build-ios -G Xcode \
+            -DCMAKE_SYSTEM_NAME=iOS \
+            -DCMAKE_OSX_ARCHITECTURES=arm64 \
+            -DCMAKE_OSX_DEPLOYMENT_TARGET=13.0 \
+            -DREVC_AUDIO=OAL \
+            -DREVC_WITH_LIBSNDFILE=OFF
+
+      - name: Build reVC (Release, unsigned)
+        run: |
+          cmake --build build-ios --config Release -- -sdk iphoneos CODE_SIGNING_ALLOWED=NO
+
+      - name: Package reVC-iOS.ipa
+        run: |
+          mkdir -p Payload
+          APP_PATH=$(find build-ios -name "reVC.app" -type d | head -n 1)
+          cp -R "$APP_PATH" Payload/
+          zip -r reVC-iOS.ipa Payload
+
+      - name: Upload reVC-iOS.ipa artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: reVC-iOS
+          path: reVC-iOS.ipa

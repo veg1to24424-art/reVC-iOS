@@ -3,7 +3,7 @@ cmake_minimum_required(VERSION 3.14)
 set(EXECUTABLE reVC)
 set(PROJECT REVC)
 
-if(CMAKE_HOST_SYSTEM_NAME STREQUAL "Darwin")
+if(CMAKE_HOST_SYSTEM_NAME STREQUAL "Darwin" AND NOT CMAKE_SYSTEM_NAME STREQUAL "iOS")
     if(CMAKE_GENERATOR STREQUAL "Xcode")
         set(CMAKE_OSX_ARCHITECTURES "arm64;x86_64" CACHE STRING "macOS architectures")
         if(NOT CMAKE_OSX_DEPLOYMENT_TARGET)
@@ -27,6 +27,14 @@ if(CMAKE_HOST_SYSTEM_NAME STREQUAL "Darwin")
 endif()
 
 project(${EXECUTABLE} C CXX)
+
+# iOS is an Apple platform, so APPLE is TRUE for it too. Many of the Apple
+# branches below are macOS-only (Homebrew dylibs, .icns icon, hardened runtime,
+# @executable_path rpath) and must not be applied to an iOS target.
+if(CMAKE_SYSTEM_NAME STREQUAL "iOS")
+    set(IOS TRUE)
+endif()
+
 set(${PROJECT}_AUTHOR "${PROJECT} Team")
 list(APPEND CMAKE_MODULE_PATH "${PROJECT_SOURCE_DIR}/cmake")
 
@@ -34,7 +42,7 @@ include(GetGitRevisionDescription)
 get_git_head_revision(GIT_REFSPEC GIT_SHA1 "ALLOW_LOOKING_ABOVE_CMAKE_SOURCE_DIR")
 message(STATUS "Building ${CMAKE_PROJECT_NAME} GIT SHA1: ${GIT_SHA1}")
 
-if(APPLE)
+if(APPLE AND NOT IOS)
     macro(reVC_define_macos_dependency key alias formula library filename)
         list(APPEND ${PROJECT}_MACOS_DEPENDENCIES "${key}")
         set(${PROJECT}_MACOS_${key}_ALIAS "${alias}")
@@ -146,6 +154,16 @@ if(APPLE)
 endif()
 
 
+if(IOS)
+    # Same hook the Switch port provides below: cmake/ios/IOSFunctions.cmake
+    # defines reVC_platform_target(), which src/CMakeLists.txt calls at the end.
+    list(APPEND CMAKE_MODULE_PATH "${CMAKE_CURRENT_LIST_DIR}/cmake/ios")
+    include(IOSFunctions)
+    # Creates the OpenAL::OpenAL and MPG123::libmpg123 imported targets that
+    # src/CMakeLists.txt links, replacing the Homebrew ones used on macOS.
+    reVC_ios_setup_dependencies()
+endif()
+
 if(NINTENDO_SWITCH)
     list(APPEND CMAKE_MODULE_PATH "${CMAKE_CURRENT_LIST_DIR}/cmake/nx")
     include(NXFunctions)
@@ -176,7 +194,16 @@ endif()
 
 option(${PROJECT}_VENDORED_LIBRW "Use vendored librw" ON)
 if(${PROJECT}_VENDORED_LIBRW)
-    if(NOT DEFINED LIBRW_PLATFORM AND NOT PS2)
+    if(IOS)
+        # vendor/librw/CMakeLists.txt only knows NULL/GL3/D3D9/PS2, and its
+        # GL3 backend takes its GL entry points from a "gfxlib" (GLFW or SDL2).
+        # iOS keeps the GL3 renderer and satisfies that surface/loader contract
+        # from src/skel/ios.mm instead of shipping GLFW or SDL2.
+        set(LIBRW_PLATFORM "GL3" CACHE STRING "librw platform" FORCE)
+        if(NOT LIBRW_GL3_GFXLIB)
+            set(LIBRW_GL3_GFXLIB "GLFW" CACHE STRING "gfxlib for gl3" FORCE)
+        endif()
+    elseif(NOT DEFINED LIBRW_PLATFORM AND NOT PS2)
         set(LIBRW_PLATFORM "GL3" CACHE STRING "librw platform")
     endif()
     add_subdirectory(vendor/librw)
@@ -185,7 +212,7 @@ else()
 endif()
 add_subdirectory(src)
 
-if(${PROJECT}_INSTALL)
+if(${PROJECT}_INSTALL AND NOT IOS)
     install(DIRECTORY gamefiles/ DESTINATION ".")
     if(LIBRW_PLATFORM_NULL)
         set(platform "-null")

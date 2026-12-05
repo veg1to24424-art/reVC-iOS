@@ -1,11 +1,25 @@
 find_package(Threads REQUIRED)
 set(THREADS_PREFER_PTHREAD_FLAG ON)
 
-file(GLOB_RECURSE ${PROJECT}_SOURCES "*.cpp" "*.h" "*.rc")
+file(GLOB_RECURSE ${PROJECT}_SOURCES "*.cpp" "*.h" "*.rc" "*.mm")
 list(REMOVE_ITEM ${PROJECT}_SOURCES "${CMAKE_CURRENT_SOURCE_DIR}/extras/GitSHA1.cpp")
 
+if(IOS)
+    # The desktop backends include GLFW, SDL2 and Windows headers that do not
+    # exist on iOS, and the Android backend includes SDL/JNI headers. An iOS
+    # build uses src/skel/ios.mm for the window, GL context and input layer.
+    list(REMOVE_ITEM ${PROJECT}_SOURCES
+        "${CMAKE_CURRENT_SOURCE_DIR}/skel/glfw/glfw.cpp"
+        "${CMAKE_CURRENT_SOURCE_DIR}/skel/sdl2/sdl2.cpp"
+        "${CMAKE_CURRENT_SOURCE_DIR}/skel/win/win.cpp"
+        "${CMAKE_CURRENT_SOURCE_DIR}/skel/win/win.rc"
+        "${CMAKE_CURRENT_SOURCE_DIR}/skel/android/AndroidMain.cpp"
+        "${CMAKE_CURRENT_SOURCE_DIR}/skel/android/JavaWrapper.cpp"
+    )
+endif()
+
 function(header_directories RETURN_LIST)
-    file(GLOB_RECURSE ALL_SRCS *.h *.cpp *.c)
+    file(GLOB_RECURSE ALL_SRCS *.h *.cpp *.c *.mm)
     set(RELDIRS)
     foreach(SRC ${ALL_SRCS})
         file(RELATIVE_PATH RELSRC "${CMAKE_CURRENT_SOURCE_DIR}" "${SRC}")
@@ -21,10 +35,14 @@ header_directories(${PROJECT}_INCLUDES)
 configure_file("${CMAKE_CURRENT_SOURCE_DIR}/extras/GitSHA1.cpp.in" "${CMAKE_CURRENT_BINARY_DIR}/extras/GitSHA1.cpp" @ONLY)
 list(APPEND ${PROJECT}_SOURCES "${CMAKE_CURRENT_BINARY_DIR}/extras/GitSHA1.cpp")
 
-if(NOT ANDROID)
-    add_executable(${EXECUTABLE} WIN32 ${${PROJECT}_SOURCES})
-elseif(ANDROID)
+if(ANDROID)
     add_library(${EXECUTABLE} SHARED ${${PROJECT}_SOURCES})
+elseif(IOS)
+    # iOS always builds an app bundle. MACOSX_BUNDLE also makes the target a
+    # main() based executable instead of a WinMain (WIN32) one.
+    add_executable(${EXECUTABLE} MACOSX_BUNDLE ${${PROJECT}_SOURCES})
+else()
+    add_executable(${EXECUTABLE} WIN32 ${${PROJECT}_SOURCES})
 endif()
 
 target_link_libraries(${EXECUTABLE} PRIVATE
@@ -86,7 +104,7 @@ endif()
 
 if(${PROJECT}_AUDIO STREQUAL "OAL")
     if(NOT TARGET OpenAL::OpenAL)
-        if(APPLE)
+        if(APPLE AND NOT IOS)
             find_package(OpenAL CONFIG QUIET
                 PATHS
                     "/opt/homebrew/opt/openal-soft"
@@ -118,7 +136,21 @@ elseif(${PROJECT}_AUDIO STREQUAL "MSS")
     target_link_libraries(${EXECUTABLE} PRIVATE MilesSDK::MilesSDK)
 endif()
 
+# MP3 decoding. mpg123 is always linked: the "internal" decoder that
+# REVC_WITH_LIBSNDFILE=OFF (the default) selects still decodes through mpg123.
+# iOS has no system package, so cmake/ios/IOSFunctions.cmake creates the
+# MPG123::libmpg123 imported target from -DREVC_IOS_MPG123_ROOT.
 if(NOT TARGET MPG123::libmpg123)
+    if(IOS)
+        message(FATAL_ERROR
+            "MPG123::libmpg123 is required but was not provided.\n"
+            "${PROJECT}_WITH_LIBSNDFILE is OFF, so the internal MP3 decoder "
+            "needs mpg123.\n"
+            "Reconfigure with "
+            "-D${PROJECT}_IOS_MPG123_ROOT=/path/to/mpg123-ios (a static arm64 "
+            "build), or set -D${PROJECT}_WITH_LIBSNDFILE=ON together with "
+            "-D${PROJECT}_IOS_LIBSNDFILE_ROOT=/path/to/libsndfile-ios.")
+    endif()
     find_package(mpg123 REQUIRED)
 endif()
 target_link_libraries(${EXECUTABLE} PRIVATE
@@ -132,7 +164,30 @@ if(${PROJECT}_WITH_OPUS)
     target_compile_definitions(${EXECUTABLE} PRIVATE AUDIO_OPUS)
 endif()
 if(${PROJECT}_WITH_LIBSNDFILE)
-    find_package(SndFile REQUIRED)
+    # libsndfile is a Homebrew package on macOS and a system package on Linux;
+    # on iOS it has to be a static arm64 build as well.
+    if(IOS AND NOT TARGET SndFile::SndFile)
+        if(REVC_IOS_LIBSNDFILE_ROOT AND EXISTS "${REVC_IOS_LIBSNDFILE_ROOT}/lib")
+            find_library(REVC_IOS_SNDFILE_LIBRARY
+                NAMES libsndfile.a sndfile
+                PATHS "${REVC_IOS_LIBSNDFILE_ROOT}/lib"
+                NO_DEFAULT_PATH REQUIRED)
+            add_library(SndFile::SndFile STATIC IMPORTED GLOBAL)
+            set_target_properties(SndFile::SndFile PROPERTIES
+                IMPORTED_LOCATION "${REVC_IOS_SNDFILE_LIBRARY}"
+                INTERFACE_INCLUDE_DIRECTORIES "${REVC_IOS_LIBSNDFILE_ROOT}/include")
+        else()
+            message(FATAL_ERROR
+                "${PROJECT}_WITH_LIBSNDFILE=ON needs libsndfile, which is not "
+                "available on iOS as a system library.\n"
+                "Reconfigure with "
+                "-D${PROJECT}_IOS_LIBSNDFILE_ROOT=/path/to/libsndfile-ios "
+                "(a static arm64 build).")
+        endif()
+    endif()
+    if(NOT TARGET SndFile::SndFile)
+        find_package(SndFile REQUIRED)
+    endif()
     target_link_libraries(${EXECUTABLE} PRIVATE
         SndFile::SndFile
     )
@@ -208,7 +263,7 @@ else()
     set(${PROJECT}_C_CXX_EXTENSIONS OFF)
 endif()
 
-if(LIBRW_PLATFORM_GL3 AND LIBRW_GL3_GFXLIB STREQUAL "GLFW")
+if(LIBRW_PLATFORM_GL3 AND LIBRW_GL3_GFXLIB STREQUAL "GLFW" AND NOT IOS)
 	include(CheckSymbolExists)
 
 	set(CMAKE_REQUIRED_LIBRARIES glfw)
@@ -232,9 +287,12 @@ set_target_properties(${EXECUTABLE}
         CXX_STANDARD 11
         CXX_EXTENSIONS ${${PROJECT}_C_CXX_EXTENSIONS}
         CXX_STANDARD_REQUIRED ON
+        OBJCXX_STANDARD 11
+        OBJCXX_EXTENSIONS ${${PROJECT}_C_CXX_EXTENSIONS}
+        OBJCXX_STANDARD_REQUIRED ON
 )
 
-if(APPLE AND NOT ANDROID)
+if(APPLE AND NOT ANDROID AND NOT IOS)
     set(${PROJECT}_MACOS_ICON "${PROJECT_SOURCE_DIR}/res/images/reVC.icns")
     set(${PROJECT}_MACOS_NOTICES "${PROJECT_SOURCE_DIR}/res/macos/ThirdPartyNotices.txt")
     target_sources(${EXECUTABLE} PRIVATE
