@@ -69,15 +69,19 @@
 //  Pad state handed to the game
 // ---------------------------------------------------------------------------
 
-// Button identifiers. These mirror the logical actions reVC's CPad maps onto
-// the keyboard when the desktop backends are used.
+// Button identifiers. The indices are the order CPad::UpdatePads() reads them
+// (see the `#if defined(IOS)` block in src/core/Pad.cpp: 0 Cross, 1 Circle,
+// 2 Square, 3 Triangle, 4 Start, 5 LeftShoulder1, 6 RightShoulder1) and the
+// names are the PlayStation buttons those CControllerState fields stand for,
+// so the comments describe Vice City's default mapping.
 enum IOSPadButton {
-    IOS_PADBTN_FIRE = 0,   // shoot / attack
-    IOS_PADBTN_JUMP,       // jump / handbrake
-    IOS_PADBTN_SPRINT,     // sprint / accelerate
-    IOS_PADBTN_ENTEREXIT,  // enter or leave a vehicle
-    IOS_PADBTN_CAMERA,     // cycle camera mode
-    IOS_PADBTN_HORN,       // horn / look behind
+    IOS_PADBTN_CROSS = 0,   // sprint on foot, accelerate in a vehicle
+    IOS_PADBTN_CIRCLE,      // fire
+    IOS_PADBTN_SQUARE,      // jump on foot, brake in a vehicle
+    IOS_PADBTN_TRIANGLE,    // enter or leave a vehicle
+    IOS_PADBTN_START,       // pause menu
+    IOS_PADBTN_L1,          // change radio station, answer phone, look behind
+    IOS_PADBTN_R1,          // handbrake in a vehicle, lock target on foot
     IOS_PADBTN_COUNT
 };
 
@@ -646,11 +650,13 @@ static const CGFloat kTwoPi = 6.28318530717958647692;
 
 enum {
     IOS_WIDGET_JOYSTICK = 0,
-    IOS_WIDGET_FIRE,
-    IOS_WIDGET_JUMP,
-    IOS_WIDGET_SPRINT,
-    IOS_WIDGET_ENTEREXIT,
-    IOS_WIDGET_CAMERA,
+    IOS_WIDGET_CROSS,
+    IOS_WIDGET_CIRCLE,
+    IOS_WIDGET_SQUARE,
+    IOS_WIDGET_TRIANGLE,
+    IOS_WIDGET_START,
+    IOS_WIDGET_L1,
+    IOS_WIDGET_R1,
     IOS_WIDGET_COUNT
 };
 
@@ -720,11 +726,13 @@ struct IOSWidget {
             _widgets[i].button = -1;
             _widgets[i].down = false;
         }
-        _widgets[IOS_WIDGET_FIRE].button      = IOS_PADBTN_FIRE;
-        _widgets[IOS_WIDGET_JUMP].button      = IOS_PADBTN_JUMP;
-        _widgets[IOS_WIDGET_SPRINT].button    = IOS_PADBTN_SPRINT;
-        _widgets[IOS_WIDGET_ENTEREXIT].button = IOS_PADBTN_ENTEREXIT;
-        _widgets[IOS_WIDGET_CAMERA].button    = IOS_PADBTN_CAMERA;
+        _widgets[IOS_WIDGET_CROSS].button    = IOS_PADBTN_CROSS;
+        _widgets[IOS_WIDGET_CIRCLE].button   = IOS_PADBTN_CIRCLE;
+        _widgets[IOS_WIDGET_SQUARE].button   = IOS_PADBTN_SQUARE;
+        _widgets[IOS_WIDGET_TRIANGLE].button = IOS_PADBTN_TRIANGLE;
+        _widgets[IOS_WIDGET_START].button    = IOS_PADBTN_START;
+        _widgets[IOS_WIDGET_L1].button       = IOS_PADBTN_L1;
+        _widgets[IOS_WIDGET_R1].button       = IOS_PADBTN_R1;
     }
     return self;
 }
@@ -826,30 +834,45 @@ struct IOSWidget {
     _knobX = joy.cx;
     _knobY = joy.cy;
 
-    IOSWidget &fire = _widgets[IOS_WIDGET_FIRE];
-    fire.radius = unit * 1.15;
-    fire.cx = w - pad - fire.radius;
-    fire.cy = h - pad - fire.radius;
+    // Right thumb cluster: the face buttons plus Start, laid out like a
+    // PlayStation pad with Cross (accelerate/sprint) filling the corner.
+    IOSWidget &cross = _widgets[IOS_WIDGET_CROSS];
+    cross.radius = unit * 1.15;
+    cross.cx = w - pad - cross.radius;
+    cross.cy = h - pad - cross.radius;
 
-    IOSWidget &jump = _widgets[IOS_WIDGET_JUMP];
-    jump.radius = unit * 0.80;
-    jump.cx = w - pad - unit * 2.9;
-    jump.cy = h - pad - unit * 1.9;
+    IOSWidget &circle = _widgets[IOS_WIDGET_CIRCLE];
+    circle.radius = unit * 0.80;
+    circle.cx = w - pad - unit * 2.9;
+    circle.cy = h - pad - unit * 1.9;
 
-    IOSWidget &sprint = _widgets[IOS_WIDGET_SPRINT];
-    sprint.radius = unit * 0.75;
-    sprint.cx = w - pad - unit * 0.9;
-    sprint.cy = h - pad - unit * 3.0;
+    IOSWidget &square = _widgets[IOS_WIDGET_SQUARE];
+    square.radius = unit * 0.75;
+    square.cx = w - pad - unit * 0.9;
+    square.cy = h - pad - unit * 3.0;
 
-    IOSWidget &enter = _widgets[IOS_WIDGET_ENTEREXIT];
-    enter.radius = unit * 0.70;
-    enter.cx = w - pad - unit * 3.1;
-    enter.cy = h - pad - unit * 0.7;
+    IOSWidget &triangle = _widgets[IOS_WIDGET_TRIANGLE];
+    triangle.radius = unit * 0.70;
+    triangle.cx = w - pad - unit * 3.1;
+    triangle.cy = h - pad - unit * 0.7;
 
-    IOSWidget &camera = _widgets[IOS_WIDGET_CAMERA];
-    camera.radius = unit * 0.60;
-    camera.cx = w - pad - unit * 1.0;
-    camera.cy = h - pad - unit * 4.6;
+    IOSWidget &start = _widgets[IOS_WIDGET_START];
+    start.radius = unit * 0.60;
+    start.cx = w - pad - unit * 1.0;
+    start.cy = h - pad - unit * 4.6;
+
+    // Shoulder buttons sit where R1/L1 do on a gamepad: R1 (handbrake, lock-on)
+    // above the face cluster under the right thumb, L1 (radio, look behind)
+    // just above the joystick so the left thumb can reach it without moving.
+    IOSWidget &r1 = _widgets[IOS_WIDGET_R1];
+    r1.radius = unit * 0.65;
+    r1.cx = w - pad - unit * 1.0;
+    r1.cy = h - pad - unit * 6.1;
+
+    IOSWidget &l1 = _widgets[IOS_WIDGET_L1];
+    l1.radius = unit * 0.65;
+    l1.cx = joy.cx;
+    l1.cy = joy.cy - joy.radius - unit * 1.2;
 }
 
 @end
@@ -1020,7 +1043,7 @@ static NSValue *IOS_TouchKey(UITouch *touch)
     }
 
     // Action buttons, brighter while held.
-    for (int i = IOS_WIDGET_FIRE; i < IOS_WIDGET_COUNT; i++) {
+    for (int i = IOS_WIDGET_CROSS; i < IOS_WIDGET_COUNT; i++) {
         const IOSWidget &w = _widgets[i];
         const CGFloat alpha = w.down ? 0.58 : 0.22;
         [_overlay discX:w.cx * scale y:w.cy * scale radius:w.radius * scale
