@@ -95,6 +95,13 @@ struct IOSPadState {
 static IOSPadState gPadState;
 static pthread_mutex_t gPadMutex = PTHREAD_MUTEX_INITIALIZER;
 
+// Set from the main thread when UIKit invalidated the CAEAGLLayer drawable
+// (returning from the background, an orientation change, a bounds change); the
+// game thread consumes it and rebuilds the colour renderbuffer's storage. The
+// EAGL context is owned by the game thread, so the reallocation has to happen
+// there rather than in layoutSubviews.
+static volatile bool gIOSDrawableNeedsStorage = false;
+
 // Wall clock helper used by the frame loop and by OS_TimeAccurate().
 static double IOS_WallTime(void)
 {
@@ -694,6 +701,10 @@ struct IOSWidget {
 
 // Bind the framebuffer librw should render into and set the viewport.
 - (void)bindScreenFramebuffer;
+
+// Re-attach the drawable after CAEAGLLayer discarded its storage (background /
+// rotation). Call with _context current, i.e. from the game thread.
+- (BOOL)recreateDrawableStorage;
 @end
 
 @implementation IOSGameView
@@ -812,6 +823,52 @@ struct IOSWidget {
 {
     glBindRenderbuffer(GL_RENDERBUFFER, _colorRenderbuffer);
     [_context presentRenderbuffer:GL_RENDERBUFFER];
+}
+
+// CAEAGLLayer throws its backing store away when the app is backgrounded or the
+// drawable changes size, so the renderbuffer has to be reallocated from the
+// layer (Apple's documented approach) before drawing again. Runs on the game
+// thread, which is the thread that owns the context.
+- (BOOL)recreateDrawableStorage
+{
+    if (_context == nil || _framebuffer == 0 || _colorRenderbuffer == 0)
+        return NO;
+
+    if (![EAGLContext setCurrentContext:_context])
+        return NO;
+
+    glBindRenderbuffer(GL_RENDERBUFFER, _colorRenderbuffer);
+    if (![_context renderbufferStorage:GL_RENDERBUFFER
+                          fromDrawable:(CAEAGLLayer *)self.layer]) {
+        fprintf(stderr, "[ios] drawable storage could not be recreated\n");
+        return NO;
+    }
+
+    glBindFramebuffer(GL_FRAMEBUFFER, _framebuffer);
+    glFramebufferRenderbuffer(GL_FRAMEBUFFER, GL_COLOR_ATTACHMENT0,
+                              GL_RENDERBUFFER, _colorRenderbuffer);
+
+    GLint width = 0;
+    GLint height = 0;
+    glGetRenderbufferParameteriv(GL_RENDERBUFFER, GL_RENDERBUFFER_WIDTH, &width);
+    glGetRenderbufferParameteriv(GL_RENDERBUFFER, GL_RENDERBUFFER_HEIGHT,
+                                 &height);
+    if (width != _backingWidth || height != _backingHeight) {
+        fprintf(stderr, "[ios] drawable resized to %dx%d (was %dx%d)\n",
+                (int)width, (int)height, (int)_backingWidth,
+                (int)_backingHeight);
+    }
+    _backingWidth = width;
+    _backingHeight = height;
+
+    if (glCheckFramebufferStatus(GL_FRAMEBUFFER) != GL_FRAMEBUFFER_COMPLETE) {
+        fprintf(stderr, "[ios] framebuffer incomplete after the drawable was "
+                        "rebuilt\n");
+        return NO;
+    }
+
+    [self bindScreenFramebuffer];
+    return YES;
 }
 
 // Places the widgets relative to the current bounds so the layout adapts to
@@ -1187,6 +1244,9 @@ static volatile bool gIOSPaused = false;
 - (void)applicationWillEnterForeground:(UIApplication *)application
 {
     gIOSPaused = false;
+    // Coming back from the background the CAEAGLLayer has no backing store any
+    // more; the game thread rebuilds the renderbuffer before its next frame.
+    gIOSDrawableNeedsStorage = true;
 }
 
 - (void)applicationWillTerminate:(UIApplication *)application
@@ -1408,6 +1468,16 @@ static void *IOS_GameThread(void *arg)
                     struct timespec req = {0, 100000000}; // 100ms
                     nanosleep(&req, __null);
                     continue;
+                }
+
+                // UIKit dropped the drawable while the app was in the
+                // background; nothing can be presented until the renderbuffer
+                // points at fresh storage again.
+                if (gIOSDrawableNeedsStorage) {
+                    gIOSDrawableNeedsStorage = false;
+                    IOS_Log("[ios] [game] stage: rebuilding the drawable storage");
+                    if (![view recreateDrawableStorage])
+                        IOS_Log("[ios] [game] FAILED: drawable storage rebuild");
                 }
 
                 [view bindScreenFramebuffer];
