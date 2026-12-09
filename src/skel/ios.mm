@@ -33,14 +33,29 @@
 #include <cstring>
 #include <cmath>
 #include <cstddef>
+#include <cstdarg>
+#include <cstdint>
+#include <cerrno>
 #include <ctime>
 #include <string>
 #include <vector>
 
 #include <sys/time.h>
+#include <sys/types.h>
 #include <pthread.h>
+#include <signal.h>
 #include <dlfcn.h>
 #include <unistd.h>
+
+// backtrace() / backtrace_symbols_fd() come from <execinfo.h>, which the iOS SDK
+// ships. The __has_include guard only keeps the file buildable on a toolchain
+// without it; the crash handler then says so instead of dumping frames.
+#if defined(__has_include)
+#  if __has_include(<execinfo.h>)
+#    include <execinfo.h>
+#    define IOS_HAVE_EXECINFO 1
+#  endif
+#endif
 
 #include "crossplatform.h"
 #include "platform.h"
@@ -166,6 +181,246 @@ RwUInt32 gGameState = 0;
 // because ios.mm does not include src/core/config.h, which is what normally
 // turns DETECT_JOYSTICK_MENU on; the type matches glfw.cpp/sdl2.cpp/win.cpp.
 char gSelectedJoystickName[128] = "";
+
+// ---------------------------------------------------------------------------
+//  Early diagnostics: log file redirection, startup report, crash backtraces
+// ---------------------------------------------------------------------------
+//
+// On a device there is no console, so main() points stderr at
+// <Documents>/reVC_ios_log.txt (Documents is browsable through the Files app
+// thanks to UIFileSharingEnabled) and every diagnostic ends up there. Line
+// buffering keeps the tail of the log intact when the process dies in a signal
+// handler: each finished line has already been flushed.
+
+#define IOS_LOG_FILENAME "reVC_ios_log.txt"
+
+// Where stderr is redirected to; empty until IOS_OpenLogFile() has run.
+static char gIOSLogPath[1024] = "";
+// The redirected stream, so the signal handler can find its descriptor without
+// touching stdio.
+static FILE *volatile gIOSLogFile = __null;
+// Descriptor behind gIOSLogFile; the signal handler writes to it directly.
+static volatile int gIOSLogFd = -1;
+
+static size_t IOS_StrLen(const char *text)
+{
+    size_t n = 0;
+    if (text != __null) {
+        while (text[n] != '\0')
+            n++;
+    }
+    return n;
+}
+
+// Async-signal-safe: no stdio, no malloc, no locking.
+static void IOS_LogRawSize(const char *text, size_t length)
+{
+    if (text == __null || length == 0)
+        return;
+    const int fd = (gIOSLogFd >= 0) ? gIOSLogFd : STDERR_FILENO;
+    size_t written = 0;
+    while (written < length) {
+        const ssize_t wrote = write(fd, text + written, length - written);
+        if (wrote <= 0)
+            break;
+        written += (size_t)wrote;
+    }
+}
+
+static void IOS_LogRaw(const char *text)
+{
+    IOS_LogRawSize(text, IOS_StrLen(text));
+}
+
+// printf-style logging aimed at the log file (through stderr, which main()
+// redirects). Flushed immediately so a crash cannot swallow the last line.
+static void IOS_Logf(const char *format, ...)
+{
+    va_list args;
+    va_start(args, format);
+    vfprintf(stderr, format, args);
+    va_end(args);
+    fflush(stderr);
+}
+
+static void IOS_Log(const char *text)
+{
+    if (text == __null)
+        return;
+    fputs(text, stderr);
+    fputc('\n', stderr);
+    fflush(stderr);
+}
+
+// Writes the incoming signal's name plus a backtrace and then leaves. Only
+// async-signal-safe calls are used (write, backtrace, backtrace_symbols_fd);
+// stdio may be unusable after a SIGSEGV.
+static void IOS_CrashHandler(int sig)
+{
+    const char *signame = "UNKNOWN";
+    switch (sig) {
+    case SIGSEGV: signame = "SIGSEGV"; break;
+    case SIGBUS:  signame = "SIGBUS";  break;
+    case SIGABRT: signame = "SIGABRT"; break;
+    case SIGILL:  signame = "SIGILL";  break;
+    case SIGFPE:  signame = "SIGFPE";  break;
+    default:      break;
+    }
+
+    IOS_LogRaw("\n[ios] *** fatal signal: ");
+    IOS_LogRaw(signame);
+    IOS_LogRaw(" ***\n[ios] backtrace:\n");
+
+    // 128 frames is more than enough to identify a reVC call site.
+#if defined(IOS_HAVE_EXECINFO)
+    void *frames[128];
+    const int count = backtrace(frames, 128);
+    const int fd = (gIOSLogFd >= 0) ? gIOSLogFd : STDERR_FILENO;
+    if (count > 0)
+        backtrace_symbols_fd(frames, count, fd);
+    else
+        IOS_LogRaw("[ios] backtrace unavailable\n");
+#else
+    IOS_LogRaw("[ios] backtrace support unavailable in this SDK\n");
+#endif
+
+    IOS_LogRaw("[ios] end of backtrace\n");
+
+    _exit(128 + sig);
+}
+
+static void IOS_InstallCrashHandlers(void)
+{
+    struct sigaction action;
+    memset(&action, 0, sizeof(action));
+    action.sa_handler = IOS_CrashHandler;
+    sigemptyset(&action.sa_mask);
+    // No SA_RESTART: these signals mean the process is going down.
+    action.sa_flags = 0;
+
+    static const int kSignalList[] = { SIGSEGV, SIGBUS, SIGABRT, SIGILL,
+                                       SIGFPE };
+    const size_t count = sizeof(kSignalList) / sizeof(kSignalList[0]);
+    for (size_t i = 0; i < count; i++) {
+        if (sigaction(kSignalList[i], &action, __null) != 0)
+            IOS_Logf("[ios] sigaction(%d) failed: errno %d\n",
+                     kSignalList[i], errno);
+    }
+}
+
+// Points stderr at <Documents>/reVC_ios_log.txt with line buffering. Must run
+// first thing in main(), before anything else can print.
+static bool IOS_OpenLogFile(void)
+{
+    const char *documents = _psGetUserFilesFolder();
+
+    if (documents != __null && documents[0] != '\0') {
+        snprintf(gIOSLogPath, sizeof(gIOSLogPath), "%s/%s", documents,
+                 IOS_LOG_FILENAME);
+    } else {
+        // No Documents folder (very unusual): log next to the working directory.
+        snprintf(gIOSLogPath, sizeof(gIOSLogPath), "%s", IOS_LOG_FILENAME);
+    }
+
+    FILE *fp = freopen(gIOSLogPath, "w", stderr);
+    if (fp == __null) {
+        // Keep stderr usable for the rest of the run and warn about it.
+        fprintf(stderr, "[ios] freopen(\"%s\") failed: errno %d\n",
+                gIOSLogPath, errno);
+        gIOSLogPath[0] = '\0';
+        gIOSLogFile = __null;
+        gIOSLogFd = -1;
+        return false;
+    }
+
+    // Line buffered: a completed line is already on disk, which is what makes
+    // the log readable after a crash.
+    setvbuf(fp, __null, _IOLBF, 0);
+    gIOSLogFile = fp;
+    // Cache the descriptor: the crash handler must not go through stdio.
+    const int fd = fileno(fp);
+    gIOSLogFd = fd >= 0 ? fd : STDERR_FILENO;
+    return true;
+}
+
+// Lists the Documents folder: the GTA VC data has to be copied in there through
+// the Files app, so the names are the fastest way to spot a wrong layout.
+static void IOS_LogDocumentsListing(void)
+{
+    const char *folder = _psGetUserFilesFolder();
+    if (folder == __null || folder[0] == '\0') {
+        IOS_Log("[ios] Documents: could not be resolved");
+        return;
+    }
+
+    @autoreleasepool {
+        NSString *path = [NSString stringWithUTF8String:folder];
+        if (path == nil) {
+            IOS_Log("[ios] Documents path is not valid UTF-8");
+            return;
+        }
+
+        NSFileManager *manager = [NSFileManager defaultManager];
+        NSError *error = nil;
+        NSArray<NSString *> *entries =
+            [manager contentsOfDirectoryAtPath:path error:&error];
+        if (entries == nil) {
+            const char *reason = (error != nil) ?
+                [[error localizedDescription] UTF8String] : "unknown";
+            IOS_Logf("[ios] Documents listing failed: %s\n",
+                     reason != __null ? reason : "unknown");
+            return;
+        }
+
+        IOS_Logf("[ios] Documents (%s) holds %lu top-level entries:\n",
+                 folder, (unsigned long)entries.count);
+        for (NSString *entry in entries)
+            IOS_Logf("[ios]   %s\n", [entry UTF8String]);
+        if (entries.count == 0)
+            IOS_Log("[ios]   (empty - copy the GTA VC files in here)");
+    }
+}
+
+// Everything logged once, right after the redirect in main().
+static void IOS_LogStartupReport(void)
+{
+    IOS_Log("[ios] ------------------------------------------------");
+    IOS_Log("[ios] reVC iOS starting");
+    IOS_Logf("[ios] stderr redirected to %s\n", gIOSLogPath[0] != '\0' ?
+             gIOSLogPath : "(failed - still on the default stderr)");
+
+    // 1. Working directory: reVC opens its assets through relative paths, so the
+    //    process has to sit in Documents.
+    const char *documents = _psGetUserFilesFolder();
+    if (documents != __null && documents[0] != '\0') {
+        const bool chdirOk = (chdir(documents) == 0);
+        const int chdirError = errno;
+        IOS_Logf("[ios] chdir(\"%s\") %s\n", documents,
+                 chdirOk ? "succeeded" : "FAILED");
+        if (!chdirOk)
+            IOS_Logf("[ios]   errno %d (%s)\n", chdirError,
+                     strerror(chdirError));
+    } else {
+        IOS_Log("[ios] Documents folder could not be resolved - chdir skipped");
+    }
+
+    // 2. The asset manifest. access() needs no file handle and reports the
+    //    failure reason through errno.
+    if (access("data/gta_vc.dat", F_OK) == 0) {
+        IOS_Log("[ios] data/gta_vc.dat exists");
+    } else {
+        const int accessError = errno;
+        IOS_Logf("[ios] data/gta_vc.dat is MISSING (errno %d: %s)\n",
+                 accessError, strerror(accessError));
+    }
+
+    // 3. What is actually in Documents.
+    IOS_LogDocumentsListing();
+
+    if (gIOSLogFile == __null)
+        IOS_Log("[ios] WARNING: no log file - diagnostics only reach Xcode");
+    IOS_Log("[ios] ------------------------------------------------");
+}
 
 // ---------------------------------------------------------------------------
 //  Screen-space drawing for the touch overlay (OpenGL ES 3.0)
@@ -864,10 +1119,38 @@ static volatile bool gIOSPaused = false;
     // this thread; UIKit keeps the main thread.
     pthread_t thread;
     void *argument = (__bridge void *)self.controller.gameView;
-    if (pthread_create(&thread, __null, IOS_GameThread, argument) != 0) {
-        fprintf(stderr, "[ios] failed to spawn the game thread\n");
+
+    // reVC's render/streaming paths recurse deeply and the GL3 backend keeps
+    // sizeable temporary buffers; iOS's 512 KiB default pthread stack is far too
+    // small (the first symptom is a guard-page SIGSEGV/SIGBUS inside a deep
+    // frame), so ask for 32 MiB explicitly.
+    const size_t stackSize = (size_t)32 * 1024 * 1024;
+
+    pthread_attr_t attributes;
+    int status = pthread_attr_init(&attributes);
+    if (status != 0) {
+        IOS_Logf("[ios] pthread_attr_init failed: %d\n", status);
         return NO;
     }
+
+    status = pthread_attr_setstacksize(&attributes, stackSize);
+    if (status != 0) {
+        IOS_Logf("[ios] pthread_attr_setstacksize(%lu) failed: %d\n",
+                 (unsigned long)stackSize, status);
+        pthread_attr_destroy(&attributes);
+        return NO;
+    }
+
+    status = pthread_create(&thread, &attributes, IOS_GameThread, argument);
+    pthread_attr_destroy(&attributes);
+
+    if (status != 0) {
+        IOS_Logf("[ios] failed to spawn the game thread: %d\n", status);
+        return NO;
+    }
+
+    IOS_Logf("[ios] game thread started with a %lu MiB stack\n",
+             (unsigned long)(stackSize / (1024 * 1024)));
     pthread_detach(thread);
     return YES;
 }
@@ -904,6 +1187,22 @@ int main(int argc, char *argv[])
 {
     (void)argc;
     (void)argv;
+
+    // 1. Get a log file before anything else can print: there is no console on
+    //    a device, so stderr goes to <Documents>/reVC_ios_log.txt.
+    const bool logOk = IOS_OpenLogFile();
+
+    // 2. Turn crashes into readable backtraces in that log.
+    IOS_InstallCrashHandlers();
+
+    // 3. Report the launch environment (chdir, data/gta_vc.dat, Documents).
+    IOS_LogStartupReport();
+    if (!logOk)
+        IOS_Log("[ios] continuing without a log file");
+
+    fprintf(stderr, "[ios] entering UIApplicationMain\n");
+    fflush(stderr);
+
     return IOS_RunGame();
 }
 #endif
@@ -1043,30 +1342,34 @@ static void *IOS_GameThread(void *arg)
     IOSGameView *view = (__bridge IOSGameView *)arg;
 
     @autoreleasepool {
+        IOS_Log("[ios] [game] stage: creating the ES 3.0 surface");
+
         if (![view setupGraphics]) {
-            fprintf(stderr, "[ios] could not create the ES 3.0 surface\n");
+            IOS_Log("[ios] [game] FAILED: could not create the ES 3.0 surface");
             gIOSQuitRequested = true;
             return __null;
         }
 
         const int width = (int)view->_backingWidth;
         const int height = (int)view->_backingHeight;
-        fprintf(stderr, "[ios] drawable %dx%d\n", width, height);
+        IOS_Logf("[ios] [game] drawable %dx%d\n", width, height);
 
         RsGlobal.maximumWidth = width;
         RsGlobal.maximumHeight = height;
         RsGlobal.width = width;
         RsGlobal.height = height;
 
+        IOS_Log("[ios] [game] stage: rsINITIALIZE");
         if (RsEventHandler(rsINITIALIZE, &RsGlobal) == rsEVENTERROR) {
-            fprintf(stderr, "[ios] RsEventHandler(rsINITIALIZE) failed\n");
+            IOS_Log("[ios] [game] FAILED: RsEventHandler(rsINITIALIZE)");
             [view teardownGraphics];
             gIOSQuitRequested = true;
             return __null;
         }
 
+        IOS_Log("[ios] [game] stage: rsRWINITIALIZE");
         if (RsEventHandler(rsRWINITIALIZE, __null) == rsEVENTERROR) {
-            fprintf(stderr, "[ios] RsEventHandler(rsRWINITIALIZE) failed\n");
+            IOS_Log("[ios] [game] FAILED: RsEventHandler(rsRWINITIALIZE)");
             RsEventHandler(rsTERMINATE, __null);
             [view teardownGraphics];
             gIOSQuitRequested = true;
@@ -1075,6 +1378,7 @@ static void *IOS_GameThread(void *arg)
 
         bool quit = false;
 
+        IOS_Log("[ios] [game] stage: entering the frame loop");
         while (!quit && !gIOSQuitRequested && !RsGlobal.quit) {
             @autoreleasepool {
                 if (gIOSPaused) {
@@ -1095,9 +1399,14 @@ static void *IOS_GameThread(void *arg)
             }
         }
 
+        IOS_Log("[ios] [game] stage: leaving the frame loop");
+        IOS_Log("[ios] [game] stage: rsRWTERMINATE");
         RsEventHandler(rsRWTERMINATE, __null);
+        IOS_Log("[ios] [game] stage: rsTERMINATE");
         RsEventHandler(rsTERMINATE, __null);
+        IOS_Log("[ios] [game] stage: tearing down the graphics surface");
         [view teardownGraphics];
+        IOS_Log("[ios] [game] stage: finished");
     }
 
     return __null;
