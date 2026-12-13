@@ -554,7 +554,7 @@ static void *reallocWrap(void *p, size_t sz, uint32 hint) { return real_realloc(
 
 // WARNING: unused parameters
 RwBool RwEngineInit(RwMemoryFunctions *memFuncs, RwUInt32 initFlags, RwUInt32 resArenaSize) {
-	bool32 initialized;
+	rw::bool32 initialized;
 
 	fprintf(stderr,
 		"[rw] RwEngineInit: memFuncs=%p initFlags=%u arena=%u\n",
@@ -607,7 +607,7 @@ RwBool RwEngineOpen(RwEngineOpenParams *initParams) {
 	return Engine::open(&openParams);
 }
 RwBool RwEngineStart(void) {
-	bool32 started;
+	rw::bool32 started;
 
 	fprintf(stderr, "[rw] RwEngineStart: calling Engine::start()\n");
 	fflush(stderr);

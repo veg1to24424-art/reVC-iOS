@@ -86,6 +86,7 @@ All notable file-level additions, modifications, and architectural changes are l
 - Hardened the iOS GL3 video-mode helpers in `cmake/ios/librw-ios.patch`: NULL and out-of-range checks for `SubSystemInfo`/`VideoMode` and a `closeIOS` `rwFree` of the synthetic mode array.
 - `src/skel/ios.mm`: `setupGraphics`/`recreateDrawableStorage` now validate the `CAEAGLLayer` before `renderbufferStorage:` and log `glGenFramebuffers`/`glGenRenderbuffers` failures.
 - Added drawable-size and `shaderDecl` NULL guards to the iOS GL3 init path in `cmake/ios/librw-ios.patch`; patch re-exported as UTF-8 LF without BOM.
+- Fixed ambiguous `bool32` in `src/fakerw/fake.cpp` (now `rw::bool32`, matching `Engine::init`/`Engine::start`), unblocking the iOS arm64 build.
 
 
 
