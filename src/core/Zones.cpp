@@ -1,8 +1,17 @@
 #include "common.h"
 
 #include <ctype.h>
+#include <stdio.h>
 
 #include "Zones.h"
+
+#ifdef IOS
+// Zone diagnostics go to the redirected stderr (Documents/reVC_ios_log.txt).
+#define IOS_ZONES_LOG(...) \
+	do { fprintf(stderr, __VA_ARGS__); fflush(stderr); } while(0)
+#else
+#define IOS_ZONES_LOG(...) do { } while(0)
+#endif
 
 #include "Clock.h"
 #include "Text.h"
@@ -121,6 +130,11 @@ CTheZones::Init(void)
 	MapZoneArray[0].maxy =  2000.0f;
 	MapZoneArray[0].maxz =  500.0f;
 	MapZoneArray[0].level = LEVEL_GENERIC;
+
+	IOS_ZONES_LOG("[ios] [zones] Init: nav=%d info=%d map=%d audio=%d zoneInfos=%d\n",
+		(int)TotalNumberOfNavigationZones, (int)TotalNumberOfInfoZones,
+		(int)TotalNumberOfMapZones, (int)NumberOfAudioZones,
+		(int)TotalNumberOfZoneInfos);
 }
 
 void
@@ -130,9 +144,43 @@ CTheZones::Update(void)
 	if (CTimer::GetFrameCounter() % 5 != 0)
 		return;
 #endif
+	// CGame::Process() can run before CGame::Initialise() has created the player
+	// (for example while the frontend/loading screen is up). FindPlayerCoors()
+	// dereferences the player ped, which used to SIGSEGV at Update+12 when the
+	// game had not been initialised yet. Skip the update instead of crashing and
+	// record the exact state once.
+	uint8 playerIndex = CWorld::PlayerInFocus;
+	if(playerIndex >= NUMPLAYERS)
+		playerIndex = 0;
+	CPlayerPed *player = CWorld::Players[playerIndex].m_pPed;
+	if(player == nil || TotalNumberOfMapZones == 0){
+#ifdef IOS
+		static bool warned = false;
+		if(!warned){
+			warned = true;
+			IOS_ZONES_LOG("[ios] [zones] Update skipped: player=%p mapZones=%d "
+				"navZones=%d infoZones=%d audioZones=%d (game/zone data not initialised)\n",
+				(void*)player, (int)TotalNumberOfMapZones,
+				(int)TotalNumberOfNavigationZones, (int)TotalNumberOfInfoZones,
+				(int)NumberOfAudioZones);
+		}
+#endif
+		return;
+	}
+
 	CVector pos;
 	pos = FindPlayerCoors();
 	m_CurrLevel = GetLevelFromPosition(&pos);
+
+#ifdef IOS
+	static bool loggedFirstUpdate = false;
+	if(!loggedFirstUpdate){
+		loggedFirstUpdate = true;
+		IOS_ZONES_LOG("[ios] [zones] Update: first valid frame pos=(%.1f, %.1f, %.1f) "
+			"level=%d mapZones=%d\n",
+			pos.x, pos.y, pos.z, (int)m_CurrLevel, (int)TotalNumberOfMapZones);
+	}
+#endif
 }
 
 void
@@ -158,6 +206,11 @@ CTheZones::CreateZone(char *name, eZoneType type,
 	switch(type){
 	case ZONE_DEFAULT:
 	case ZONE_NAVIG:
+		if(TotalNumberOfNavigationZones >= NUMNAVIGZONES){
+			IOS_ZONES_LOG("[ios] [zones] CreateZone(%s): navigation zone array full "
+				"(%d entries), zone dropped\n", tmpname, (int)NUMNAVIGZONES);
+			return;
+		}
 		assert(TotalNumberOfNavigationZones < NUMNAVIGZONES);
 		strcpy(NavigationZoneArray[TotalNumberOfNavigationZones].name, tmpname);
 		NavigationZoneArray[TotalNumberOfNavigationZones].type = type;
@@ -171,6 +224,13 @@ CTheZones::CreateZone(char *name, eZoneType type,
 		TotalNumberOfNavigationZones++;
 		break;
 	case ZONE_INFO:
+		if(TotalNumberOfInfoZones >= NUMINFOZONES ||
+		   TotalNumberOfZoneInfos + 2 > 2*NUMINFOZONES){
+			IOS_ZONES_LOG("[ios] [zones] CreateZone(%s): info zone array full "
+				"(%d entries, %d zone infos), zone dropped\n",
+				tmpname, (int)NUMINFOZONES, (int)TotalNumberOfZoneInfos);
+			return;
+		}
 		assert(TotalNumberOfInfoZones < NUMINFOZONES);
 		strcpy(InfoZoneArray[TotalNumberOfInfoZones].name, tmpname);
 		InfoZoneArray[TotalNumberOfInfoZones].type = type;
@@ -186,6 +246,11 @@ CTheZones::CreateZone(char *name, eZoneType type,
 		TotalNumberOfInfoZones++;
 		break;
 	case ZONE_MAPZONE:
+		if(TotalNumberOfMapZones >= NUMMAPZONES){
+			IOS_ZONES_LOG("[ios] [zones] CreateZone(%s): map zone array full "
+				"(%d entries), zone dropped\n", tmpname, (int)NUMMAPZONES);
+			return;
+		}
 		assert(TotalNumberOfMapZones < NUMMAPZONES);
 		strcpy(MapZoneArray[TotalNumberOfMapZones].name, tmpname);
 		MapZoneArray[TotalNumberOfMapZones].type = type;
@@ -211,6 +276,12 @@ CTheZones::PostZoneCreation(void)
 #ifndef MASTER
 	CheckZonesForOverlap();
 #endif
+
+	IOS_ZONES_LOG("[ios] [zones] PostZoneCreation: nav=%d info=%d map=%d "
+		"audio=%d zoneInfos=%d\n",
+		(int)TotalNumberOfNavigationZones, (int)TotalNumberOfInfoZones,
+		(int)TotalNumberOfMapZones, (int)NumberOfAudioZones,
+		(int)TotalNumberOfZoneInfos);
 }
 
 void
@@ -316,6 +387,18 @@ eLevelName
 CTheZones::GetLevelFromPosition(CVector const *v)
 {
 	int i;
+	if(v == nil || TotalNumberOfMapZones == 0){
+#ifdef IOS
+		static bool warned = false;
+		if(!warned){
+			warned = true;
+			IOS_ZONES_LOG("[ios] [zones] GetLevelFromPosition: no map zones "
+				"(v=%p, mapZones=%d), returning LEVEL_GENERIC\n",
+				(const void*)v, (int)TotalNumberOfMapZones);
+		}
+#endif
+		return LEVEL_GENERIC;
+	}
 //	char tmp[116];
 //	if(!PointLiesWithinZone(v, &MapZoneArray[0]))
 //		sprintf(tmp, "x = %.3f y= %.3f z = %.3f\n", v.x, v.y, v.z);
@@ -758,6 +841,25 @@ CTheZones::LoadAllZones(uint8 *buffer, uint32 size)
 
 	ReadSaveBuf(&TotalNumberOfMapZones, buffer);
 	ReadSaveBuf(&NumberOfAudioZones, buffer);
+
+	// A damaged/foreign save must not leave a count larger than its array: the
+	// lookup helpers iterate up to these values.
+	if(TotalNumberOfNavigationZones > ARRAY_SIZE(NavigationZoneArray))
+		TotalNumberOfNavigationZones = ARRAY_SIZE(NavigationZoneArray);
+	if(TotalNumberOfInfoZones > ARRAY_SIZE(InfoZoneArray))
+		TotalNumberOfInfoZones = ARRAY_SIZE(InfoZoneArray);
+	if(TotalNumberOfZoneInfos > ARRAY_SIZE(ZoneInfoArray))
+		TotalNumberOfZoneInfos = ARRAY_SIZE(ZoneInfoArray);
+	if(TotalNumberOfMapZones > ARRAY_SIZE(MapZoneArray))
+		TotalNumberOfMapZones = ARRAY_SIZE(MapZoneArray);
+	if(NumberOfAudioZones > ARRAY_SIZE(AudioZoneArray))
+		NumberOfAudioZones = ARRAY_SIZE(AudioZoneArray);
+
+	IOS_ZONES_LOG("[ios] [zones] LoadAllZones: nav=%d info=%d map=%d "
+		"audio=%d zoneInfos=%d level=%d\n",
+		(int)TotalNumberOfNavigationZones, (int)TotalNumberOfInfoZones,
+		(int)TotalNumberOfMapZones, (int)NumberOfAudioZones,
+		(int)TotalNumberOfZoneInfos, (int)m_CurrLevel);
 
 	VALIDATESAVEBUF(size)
 }

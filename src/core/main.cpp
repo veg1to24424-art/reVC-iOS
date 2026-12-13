@@ -1,5 +1,6 @@
 #include "common.h"
 #include <time.h>
+#include <stdio.h>
 #include "rpmatfx.h"
 #include "rphanim.h"
 #include "rpskin.h"
@@ -1740,6 +1741,35 @@ InitialiseGame(void)
 	LoadingScreen(nil, nil, "loadsc0");
 	CGame::Initialise("DATA\\GTA_VC.DAT");
 }
+
+#ifdef IOS
+// Called from src/skel/ios.mm after rsRWINITIALIZE. The desktop backends run a
+// GS_* state machine (glfw.cpp/sdl2.cpp/win.cpp) that calls
+// CGame::InitialiseOnceAfterRW() and later InitialiseGame() when a game starts.
+// The iOS game thread has no frontend state machine, so it boots straight into
+// the game: without this the frame loop ran CGame::Process() with no player and
+// CTheZones::Update() dereferenced a NULL ped (SIGSEGV at Update+12).
+extern "C" int
+IOS_InitialiseGame(void)
+{
+	fprintf(stderr, "[ios] [game] InitialiseOnceAfterRW (text/fonts/audio)\n");
+	fflush(stderr);
+	if(!CGame::InitialiseOnceAfterRW()){
+		fprintf(stderr, "[ios] [game] FAILED: CGame::InitialiseOnceAfterRW\n");
+		fflush(stderr);
+		return 0;
+	}
+
+	fprintf(stderr, "[ios] [game] InitialiseGame (CGame::Initialise DATA\\GTA_VC.DAT)\n");
+	fflush(stderr);
+	InitialiseGame();
+	FrontEndMenuManager.m_bGameNotLoaded = false;
+
+	fprintf(stderr, "[ios] [game] game initialised (world/player/scripts ready)\n");
+	fflush(stderr);
+	return 1;
+}
+#endif
 
 RsEventStatus
 AppEventHandler(RsEvent event, void *param)

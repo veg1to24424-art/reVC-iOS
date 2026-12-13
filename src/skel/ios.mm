@@ -60,6 +60,11 @@
 #include "crossplatform.h"
 #include "platform.h"
 
+// Implemented in src/core/main.cpp: loads TheText/fonts/audio
+// (CGame::InitialiseOnceAfterRW) and boots the world/player (InitialiseGame /
+// CGame::Initialise) exactly like the desktop GS_INIT_PLAYING_GAME path.
+extern "C" int IOS_InitialiseGame(void);
+
 #import <UIKit/UIKit.h>
 #import <QuartzCore/QuartzCore.h>
 #include <OpenGLES/ES3/gl.h>
@@ -101,6 +106,11 @@ static pthread_mutex_t gPadMutex = PTHREAD_MUTEX_INITIALIZER;
 // EAGL context is owned by the game thread, so the reallocation has to happen
 // there rather than in layoutSubviews.
 static volatile bool gIOSDrawableNeedsStorage = false;
+
+// Whether data/gta_vc.dat was found by IOS_LogStartupReport(). The game thread
+// only boots the world (IOS_InitialiseGame) when the assets are actually there;
+// otherwise CGame::Process would run against an uninitialised world.
+static bool gIOSAssetsPresent = false;
 
 // Wall clock helper used by the frame loop and by OS_TimeAccurate().
 static double IOS_WallTime(void)
@@ -415,12 +425,18 @@ static void IOS_LogStartupReport(void)
         IOS_Log("[ios] Documents folder could not be resolved - chdir skipped");
     }
 
-    // 2. The asset manifest. access() needs no file handle and reports the
-    //    failure reason through errno.
-    if (access("data/gta_vc.dat", F_OK) == 0) {
+    // 2. The asset manifest. Use fcaseopen (the same case-insensitive loader
+    //    CFileMgr uses) so this check matches what the game will actually open;
+    //    the assets are commonly stored as DATA/GTA_VC.DAT on a case-sensitive
+    //    iOS filesystem.
+    FILE *assetProbe = fcaseopen("data/gta_vc.dat", "rb");
+    if (assetProbe != __null) {
+        fclose(assetProbe);
+        gIOSAssetsPresent = true;
         IOS_Log("[ios] data/gta_vc.dat exists");
     } else {
         const int accessError = errno;
+        gIOSAssetsPresent = false;
         IOS_Logf("[ios] data/gta_vc.dat is MISSING (errno %d: %s)\n",
                  accessError, strerror(accessError));
     }
@@ -1536,6 +1552,29 @@ static void *IOS_GameThread(void *arg)
             return __null;
         }
         IOS_Log("[ios] [game] stage: rsRWINITIALIZE completed");
+
+        // The desktop backends run a frontend state machine and only enter
+        // CGame::Process once a game has been started. This thread has no such
+        // state machine, so boot straight into the game here. Skipping this was
+        // the CTheZones::Update +12 SIGSEGV: the first Idle ran with no player.
+        if (!gIOSAssetsPresent) {
+            IOS_Log("[ios] [game] FAILED: data/gta_vc.dat is missing; copy the "
+                    "GTA VC assets into Documents and relaunch");
+            RsEventHandler(rsRWTERMINATE, __null);
+            [view teardownGraphics];
+            gIOSQuitRequested = true;
+            return __null;
+        }
+
+        IOS_Log("[ios] [game] stage: IOS_InitialiseGame (boot straight into the game)");
+        if (!IOS_InitialiseGame()) {
+            IOS_Log("[ios] [game] FAILED: IOS_InitialiseGame");
+            RsEventHandler(rsRWTERMINATE, __null);
+            [view teardownGraphics];
+            gIOSQuitRequested = true;
+            return __null;
+        }
+        IOS_Log("[ios] [game] stage: game initialised");
 
         bool quit = false;
 

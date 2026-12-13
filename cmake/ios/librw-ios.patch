@@ -63,7 +63,7 @@ index eb78359..81c6d33 100644
          find_package(OpenGL)
          if(TARGET OpenGL::OpenGL)
 diff --git a/src/gl/gl3device.cpp b/src/gl/gl3device.cpp
-index 6a4c8dd..8a2d9f1 100644
+index 6a4c8dd..bc6496c 100644
 --- a/src/gl/gl3device.cpp
 +++ b/src/gl/gl3device.cpp
 @@ -3,6 +3,10 @@
@@ -77,7 +77,22 @@ index 6a4c8dd..8a2d9f1 100644
  #include "../rwbase.h"
  #include "../rwerror.h"
  #include "../rwplg.h"
-@@ -511,7 +515,12 @@ static GLint filterConvMap_MIP[] = {
+@@ -91,6 +95,14 @@ const char *shaderDecl100es =
+ "#define FRAGCOLOR(c) (gl_FragColor = c)\n"
+ "precision highp float;\n"
+ "precision highp int;\n";
++const char *shaderDecl300es =
++"#version 300 es\n"
++"#define VSIN(index) layout(location = index) in\n"
++"#define VSOUT out\n"
++"#define FSIN in\n"
++"#define FRAGCOLOR(c) (fragColor = c)\n"
++"precision highp float;\n"
++"precision highp int;\n";
+ const char *shaderDecl310es =
+ "#version 310 es\n"
+ "#define VSIN(index) layout(location = index) in\n"
+@@ -511,7 +523,12 @@ static GLint filterConvMap_MIP[] = {
  
  static GLint addressConvMap[] = {
  	0, GL_REPEAT, GL_MIRRORED_REPEAT,
@@ -90,7 +105,7 @@ index 6a4c8dd..8a2d9f1 100644
  };
  
  static void
-@@ -1244,7 +1253,10 @@ getFramebufferRect(Raster *frameBuffer)
+@@ -1244,7 +1261,10 @@ getFramebufferRect(Raster *frameBuffer)
  	Rect r;
  	Raster *fb = frameBuffer->parent;
  	if(fb->type == Raster::CAMERA){
@@ -102,7 +117,7 @@ index 6a4c8dd..8a2d9f1 100644
  		SDL_GetWindowSize(glGlobals.window, &r.w, &r.h);
  #else
  		glfwGetFramebufferSize(glGlobals.window, &r.w, &r.h);
-@@ -1406,7 +1418,12 @@ showRaster(Raster *raster, uint32 flags)
+@@ -1406,7 +1426,12 @@ showRaster(Raster *raster, uint32 flags)
  //	glViewport(raster->offsetX, raster->offsetY,
  //		raster->width, raster->height);
  
@@ -116,7 +131,7 @@ index 6a4c8dd..8a2d9f1 100644
  	if(flags & Raster::FLIPWAITVSYNCH)
  		SDL_GL_SetSwapInterval(1);
  	else
-@@ -1603,6 +1620,111 @@ stopSDL2(void)
+@@ -1603,6 +1628,111 @@ stopSDL2(void)
  	SDL_DestroyWindow(glGlobals.window);
  	return 1;
  }
@@ -228,7 +243,7 @@ index 6a4c8dd..8a2d9f1 100644
  #else
  
  static void
-@@ -1772,6 +1894,18 @@ stopGLFW(void)
+@@ -1772,6 +1902,18 @@ stopGLFW(void)
  static int
  initOpenGL(void)
  {
@@ -247,7 +262,7 @@ index 6a4c8dd..8a2d9f1 100644
  /*
  	// this only works from 3.0 onward,
  	// but luckily GLAD has already taken care of extensions for us
-@@ -1788,8 +1922,14 @@ initOpenGL(void)
+@@ -1788,14 +1930,25 @@ initOpenGL(void)
  //		printf("%d %s\n", i, ext);
  	}
  */
@@ -262,7 +277,19 @@ index 6a4c8dd..8a2d9f1 100644
  
  	glGetFloatv(GL_MAX_TEXTURE_MAX_ANISOTROPY_EXT, &gl3Caps.maxAnisotropy);
  
-@@ -1805,6 +1945,17 @@ initOpenGL(void)
+ 	if(gl3Caps.gles){
+-		if(gl3Caps.glversion >= 30)
++		/* OpenGL ES 3.0 only understands "#version 300 es". 310 es needs an
++		 * ES 3.1+ context; choosing it for a 3.0 context (as this did) makes
++		 * every shader fail to compile with "version '310' is not supported". */
++		if(gl3Caps.glversion >= 31)
+ 			shaderDecl = shaderDecl310es;
++		else if(gl3Caps.glversion >= 30)
++			shaderDecl = shaderDecl300es;
+ 		else
+ 			shaderDecl = shaderDecl100es;
+ 	}else{
+@@ -1805,6 +1958,17 @@ initOpenGL(void)
  			shaderDecl = shaderDecl120;
  	}
  
@@ -280,7 +307,7 @@ index 6a4c8dd..8a2d9f1 100644
  #ifndef RW_GL_USE_UBOS
  	u_alphaRef = registerUniform("u_alphaRef", UNIFORM_VEC4);
  	u_fogData = registerUniform("u_fogData", UNIFORM_VEC4);
-@@ -1890,9 +2041,24 @@ initOpenGL(void)
+@@ -1890,9 +2054,24 @@ initOpenGL(void)
  	defaultShader_fullLight_noAT = Shader::create(vs_fullLight, fs_noAT);
  	assert(defaultShader_fullLight_noAT);
  
@@ -305,7 +332,7 @@ index 6a4c8dd..8a2d9f1 100644
  	return 1;
  }
  
-@@ -1920,6 +2086,10 @@ termOpenGL(void)
+@@ -1920,6 +2099,10 @@ termOpenGL(void)
  static int
  finalizeOpenGL(void)
  {
@@ -316,7 +343,7 @@ index 6a4c8dd..8a2d9f1 100644
  	return 1;
  }
  
-@@ -2007,6 +2177,105 @@ deviceSystemSDL2(DeviceReq req, void *arg, int32 n)
+@@ -2007,6 +2190,105 @@ deviceSystemSDL2(DeviceReq req, void *arg, int32 n)
  	return 1;
  }
  
@@ -422,7 +449,7 @@ index 6a4c8dd..8a2d9f1 100644
  #else
  
  static int
-@@ -2113,7 +2382,9 @@ Device renderdevice = {
+@@ -2113,7 +2395,9 @@ Device renderdevice = {
  	gl3::im3DRenderPrimitive,
  	gl3::im3DRenderIndexedPrimitive,
  	gl3::im3DEnd,
