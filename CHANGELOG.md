@@ -78,3 +78,19 @@ All notable file-level additions, modifications, and architectural changes are l
 - **cmake/ios/IOSFunctions.cmake**: Added NO_CMAKE_FIND_ROOT_PATH to ind_library(REVC_IOS_MPG123_LIBRARY ...) so CMake's iOS toolchain locates the static mpg123 library outside the iOS SDK.
 
 - **cmake/ios/IOSFunctions.cmake:** Fixed `MACOSX_BUNDLE_INFO_PLIST` path to `"${CMAKE_SOURCE_DIR}/cmake/ios/Info.plist.in"`.
+- Added fine-grained `[ios] [rwinit]` tracing to every step of `RsRwInitialize` (`src/skel/skeleton.cpp`) so the last flushed log line identifies the failing RenderWare init call.
+- Fixed the `rsRWINITIALIZE` SIGSEGV: `src/skel/ios.mm` now passes a real `rw::EngineOpenParams` (drawable size + `CAEAGLLayer`) instead of `NULL`, which `RwEngineOpen` in `src/fakerw/fake.cpp` dereferenced; also validates the view, `CAEAGLLayer`, EAGL context and drawable size before RenderWare init.
+- Hardened `src/fakerw/fake.cpp`: `RwEngineOpen` logs its `EngineOpenParams` and no longer dereferences a NULL `displayID`; `RwEngineInit`/`RwEngineStart` log and return the real librw results.
+- Added `[ios] [librw]` tracing and NULL/allocation guards to the iOS GL3 device helpers in `cmake/ios/librw-ios.patch` (`openIOS`, `initOpenGL`, `deviceSystemIOS`) and re-exported the patch as UTF-8 LF without BOM.
+- Compile polish: explicit `<stdio.h>` in `src/fakerw/fake.cpp`, iOS-only `EngineOpenParams` tracing guard, and `void *` casts for EAGL context logging.
+- Hardened the iOS GL3 video-mode helpers in `cmake/ios/librw-ios.patch`: NULL and out-of-range checks for `SubSystemInfo`/`VideoMode` and a `closeIOS` `rwFree` of the synthetic mode array.
+- `src/skel/ios.mm`: `setupGraphics`/`recreateDrawableStorage` now validate the `CAEAGLLayer` before `renderbufferStorage:` and log `glGenFramebuffers`/`glGenRenderbuffers` failures.
+- Added drawable-size and `shaderDecl` NULL guards to the iOS GL3 init path in `cmake/ios/librw-ios.patch`; patch re-exported as UTF-8 LF without BOM.
+
+
+
+
+
+
+
+

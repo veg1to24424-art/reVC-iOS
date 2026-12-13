@@ -300,78 +300,141 @@ RsRwTerminate(void)
 /*
  *****************************************************************************
  */
+#ifdef IOS
+// Fine-grained RenderWare init tracing. stderr is redirected to
+// <Documents>/reVC_ios_log.txt by src/skel/ios.mm and flushed per line, so the
+// last line in the log identifies the call/branch that crashed.
+#define RS_RWINIT_TRACE(...)					\
+	do {							\
+		fprintf(stderr, "[ios] [rwinit] " __VA_ARGS__);	\
+		fputc('\n', stderr);				\
+		fflush(stderr);					\
+	} while (0)
+#else
+#define RS_RWINIT_TRACE(...) do { } while (0)
+#endif
+
 RwBool
 RsRwInitialize(void *displayID)
 {
 	RwEngineOpenParams  openParams;
 
+	RS_RWINIT_TRACE("RsRwInitialize: enter (displayID=%p)", displayID);
+
+#if defined(IOS) && defined(RW_GL3)
+	// RwEngineOpen() in src/fakerw/fake.cpp treats displayID as a pointer to
+	// rw::EngineOpenParams, so the platform layer has to supply one. Log the
+	// fields the GL3 device will copy into its globals.
+	if (displayID != nil)
+	{
+		rw::EngineOpenParams *engineParams = (rw::EngineOpenParams *)displayID;
+		RS_RWINIT_TRACE("  EngineOpenParams: window=%p size=%dx%d title=%s",
+			engineParams->window,
+			engineParams->width,
+			engineParams->height,
+			engineParams->windowtitle != nil ? engineParams->windowtitle : "(null)");
+	}
+	else
+	{
+		RS_RWINIT_TRACE("  WARNING: displayID is NULL; RwEngineOpen would dereference NULL!");
+	}
+#endif
+
 	/*
 	 * Start RenderWare...
 	 */
-	 
+	RS_RWINIT_TRACE("  step 1: RwEngineInit(memFuncs=%p, flags=0, arena=%u)",
+		(void *)psGetMemoryFunctions(), (unsigned)rsRESOURCESDEFAULTARENASIZE);
 	if (!RwEngineInit(psGetMemoryFunctions(), 0, rsRESOURCESDEFAULTARENASIZE))
 	{
+		RS_RWINIT_TRACE("  FAILED: RwEngineInit");
 		return (FALSE);
 	}
+	RS_RWINIT_TRACE("  step 1: RwEngineInit OK");
 
 	/*
 	 * Install any platform specific file systems...
 	 */
+	RS_RWINIT_TRACE("  step 2: psInstallFileSystem()");
 	psInstallFileSystem();
+	RS_RWINIT_TRACE("  step 2: psInstallFileSystem OK");
 	
 	/*
 	 * Initialize debug message handling...
 	 */
+	RS_RWINIT_TRACE("  step 3: RsEventHandler(rsINITDEBUG)");
 	RsEventHandler(rsINITDEBUG, nil);
+	RS_RWINIT_TRACE("  step 3: rsINITDEBUG OK");
 
 	/*
 	 * Attach all plugins...
 	 */
+	RS_RWINIT_TRACE("  step 4: RsEventHandler(rsPLUGINATTACH)");
 	if (RsEventHandler(rsPLUGINATTACH, nil) == rsEVENTERROR)
 	{
+		RS_RWINIT_TRACE("  FAILED: rsPLUGINATTACH");
 		return (FALSE);
 	}
+	RS_RWINIT_TRACE("  step 4: rsPLUGINATTACH OK");
 
 	/*
 	 * Attach input devices...
 	 */
+	RS_RWINIT_TRACE("  step 5: RsEventHandler(rsINPUTDEVICEATTACH)");
 	if (RsEventHandler(rsINPUTDEVICEATTACH, nil) == rsEVENTERROR)
 	{
+		RS_RWINIT_TRACE("  FAILED: rsINPUTDEVICEATTACH");
 		return (FALSE);
 	}
+	RS_RWINIT_TRACE("  step 5: rsINPUTDEVICEATTACH OK");
 	
 	openParams.displayID = displayID;
-
+	RS_RWINIT_TRACE("  step 6: RwEngineOpen(displayID=%p)", openParams.displayID);
 	if (!RwEngineOpen(&openParams))
 	{
+		RS_RWINIT_TRACE("  FAILED: RwEngineOpen");
 		RwEngineTerm();
 		return (FALSE);
 	}
-	
+	RS_RWINIT_TRACE("  step 6: RwEngineOpen OK");
+
+	RS_RWINIT_TRACE("  step 7: RsEventHandler(rsSELECTDEVICE)");
 	if (RsEventHandler(rsSELECTDEVICE, displayID) == rsEVENTERROR)
 	{
+		RS_RWINIT_TRACE("  FAILED: rsSELECTDEVICE");
 		RwEngineClose();
 		RwEngineTerm();
 		return (FALSE);
 	}
-	
+	RS_RWINIT_TRACE("  step 7: rsSELECTDEVICE OK");
+
+	RS_RWINIT_TRACE("  step 8: RwEngineStart()");
 	if (!RwEngineStart())
 	{
+		RS_RWINIT_TRACE("  FAILED: RwEngineStart");
 		RwEngineClose();
 		RwEngineTerm();
 		return (FALSE);
 	}
+	RS_RWINIT_TRACE("  step 8: RwEngineStart OK");
 
 	/*
 	 * Register loaders for an image with a particular file extension...
 	 */
+	RS_RWINIT_TRACE("  step 9: RsEventHandler(rsREGISTERIMAGELOADER)");
 	RsEventHandler(rsREGISTERIMAGELOADER, nil);
+	RS_RWINIT_TRACE("  step 9: rsREGISTERIMAGELOADER OK");
 
+	RS_RWINIT_TRACE("  step 10: psNativeTextureSupport()");
 	psNativeTextureSupport();
+	RS_RWINIT_TRACE("  step 10: psNativeTextureSupport OK");
 
+	RS_RWINIT_TRACE("  step 11: RwTextureSetAutoMipmapping(TRUE)/SetMipmapping(FALSE)");
 	RwTextureSetAutoMipmapping(TRUE);
 	RwTextureSetMipmapping(FALSE);
+	RS_RWINIT_TRACE("  step 11: texture mipmap setup OK");
 
+	RS_RWINIT_TRACE("RsRwInitialize: done");
 	return TRUE;
 }
 

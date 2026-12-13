@@ -3,6 +3,7 @@
 #include "common.h"
 #include <rpmatfx.h>
 #include <assert.h>
+#include <stdio.h>
 #include <string.h>
 #ifndef _WIN32
 #include "crossplatform.h"
@@ -553,31 +554,70 @@ static void *reallocWrap(void *p, size_t sz, uint32 hint) { return real_realloc(
 
 // WARNING: unused parameters
 RwBool RwEngineInit(RwMemoryFunctions *memFuncs, RwUInt32 initFlags, RwUInt32 resArenaSize) {
+	bool32 initialized;
+
+	fprintf(stderr,
+		"[rw] RwEngineInit: memFuncs=%p initFlags=%u arena=%u\n",
+		(void *)memFuncs, (unsigned)initFlags, (unsigned)resArenaSize);
+	fflush(stderr);
+
 	if(memFuncs){
 		real_malloc = memFuncs->rwmalloc;
 		real_realloc = memFuncs->rwrealloc;
 		gMemfuncs.rwmalloc = mallocWrap;
 		gMemfuncs.rwrealloc = reallocWrap;
 		gMemfuncs.rwfree = memFuncs->rwfree;
-		Engine::init(&gMemfuncs);
+		initialized = Engine::init(&gMemfuncs);
 	}else{
-		Engine::init(nil);
+		initialized = Engine::init(nil);
 	}
-	return true;
+
+	fprintf(stderr, "[rw] RwEngineInit: %s\n",
+		initialized ? "OK" : "FAILED");
+	fflush(stderr);
+	return initialized;
 }
 // TODO: this is platform dependent
 RwBool RwEngineOpen(RwEngineOpenParams *initParams) {
 	static EngineOpenParams openParams;
+	// displayID is a pointer to rw::EngineOpenParams, NOT a value. A NULL
+	// pointer means there is nothing to copy; dereferencing it would fault.
+	void *displayID = initParams != nil ? initParams->displayID : nil;
+
 #ifdef RW_D3D9
-	openParams.window = (HWND)initParams->displayID;
+	openParams.window = (HWND)displayID;
+	fprintf(stderr, "[rw] RwEngineOpen: HWND=%p\n", displayID);
+	fflush(stderr);
 #else
-	openParams = *(EngineOpenParams*)initParams->displayID;
+	memset(&openParams, 0, sizeof(openParams));
+	if(displayID != nil){
+		openParams = *(EngineOpenParams*)displayID;
+		fprintf(stderr,
+			"[rw] RwEngineOpen: displayID=%p window=%p size=%dx%d title=%s\n",
+			displayID, (void *)openParams.window,
+			openParams.width, openParams.height,
+			openParams.windowtitle != nil ? openParams.windowtitle : "(null)");
+	}else{
+		fprintf(stderr,
+			"[rw] RwEngineOpen: WARNING: displayID is NULL; using "
+			"zeroed EngineOpenParams (0x0 window)\n");
+	}
+	fflush(stderr);
 #endif
 	return Engine::open(&openParams);
 }
 RwBool RwEngineStart(void) {
+	bool32 started;
+
+	fprintf(stderr, "[rw] RwEngineStart: calling Engine::start()\n");
+	fflush(stderr);
+
 	rw::d3d::isP8supported = false;
-	return Engine::start();
+	started = Engine::start();
+
+	fprintf(stderr, "[rw] RwEngineStart: %s\n", started ? "OK" : "FAILED");
+	fflush(stderr);
+	return started;
 }
 RwBool RwEngineStop(void) { Engine::stop(); return true; }
 RwBool RwEngineClose(void) { Engine::close(); return true; }

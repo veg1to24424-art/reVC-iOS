@@ -757,6 +757,14 @@ struct IOSWidget {
 // framebuffer. Must run on the thread that will own the context.
 - (BOOL)setupGraphics
 {
+    CAEAGLLayer *layer = nil;
+    if (self.layer != nil && [self.layer isKindOfClass:[CAEAGLLayer class]])
+        layer = (CAEAGLLayer *)self.layer;
+    if (layer == nil) {
+        fprintf(stderr, "[ios] setupGraphics: view layer is not a CAEAGLLayer\n");
+        return NO;
+    }
+
     if (_context == nil) {
         _context = [[EAGLContext alloc] initWithAPI:kEAGLRenderingAPIOpenGLES3];
         if (_context == nil) {
@@ -771,11 +779,18 @@ struct IOSWidget {
 
     glGenFramebuffers(1, &_framebuffer);
     glGenRenderbuffers(1, &_colorRenderbuffer);
+    if (_framebuffer == 0 || _colorRenderbuffer == 0) {
+        fprintf(stderr,
+                "[ios] setupGraphics: glGenFramebuffers/glGenRenderbuffers "
+                "failed (framebuffer=%u renderbuffer=%u)\n",
+                (unsigned)_framebuffer, (unsigned)_colorRenderbuffer);
+        return NO;
+    }
     glBindFramebuffer(GL_FRAMEBUFFER, _framebuffer);
     glBindRenderbuffer(GL_RENDERBUFFER, _colorRenderbuffer);
 
     if (![_context renderbufferStorage:GL_RENDERBUFFER
-                          fromDrawable:(CAEAGLLayer *)self.layer]) {
+                          fromDrawable:layer]) {
         fprintf(stderr, "[ios] renderbufferStorage failed\n");
         return NO;
     }
@@ -833,6 +848,13 @@ struct IOSWidget {
 {
     if (_context == nil || _framebuffer == 0 || _colorRenderbuffer == 0)
         return NO;
+
+    if (self.layer == nil || ![self.layer isKindOfClass:[CAEAGLLayer class]]) {
+        fprintf(stderr,
+                "[ios] drawable storage rebuild: view layer is not a "
+                "CAEAGLLayer\n");
+        return NO;
+    }
 
     if (![EAGLContext setCurrentContext:_context])
         return NO;
@@ -1437,6 +1459,61 @@ static void *IOS_GameThread(void *arg)
         const int height = (int)view->_backingHeight;
         IOS_Logf("[ios] [game] drawable %dx%d\n", width, height);
 
+        // Validate everything RenderWare's GL3 device is going to consume: the
+        // view/layer backing store, the current EAGL context and the drawable
+        // size. A nil view/layer or a context owned by another thread is the
+        // usual cause of a later SIGSEGV inside the graphics init.
+        if (view == nil || view.layer == nil ||
+            ![view.layer isKindOfClass:[CAEAGLLayer class]]) {
+            IOS_Log("[ios] [game] FAILED: view/layer is not a CAEAGLLayer");
+            gIOSQuitRequested = true;
+            return __null;
+        }
+        EAGLContext *currentContext = [EAGLContext currentContext];
+        if (currentContext == nil || currentContext != view.context) {
+            IOS_Logf("[ios] [game] FAILED: EAGL context is not current on the "
+                     "game thread (current=%p expected=%p)\n",
+                     (__bridge void *)currentContext,
+                     (__bridge void *)view.context);
+            [view teardownGraphics];
+            gIOSQuitRequested = true;
+            return __null;
+        }
+        if (width <= 0 || height <= 0) {
+            IOS_Logf("[ios] [game] FAILED: drawable size %dx%d is invalid\n",
+                     width, height);
+            [view teardownGraphics];
+            gIOSQuitRequested = true;
+            return __null;
+        }
+
+        // The GL3 backend's EngineOpenParams struct is not the same as reVC's
+        // RwEngineOpenParams (which only has displayID): src/fakerw/fake.cpp
+        // casts displayID to rw::EngineOpenParams* and copies it. Passing NULL
+        // (as this backend used to) makes RwEngineOpen dereference address 0.
+        // Fill a real struct with the drawable size, like glfw.cpp/sdl2.cpp do.
+#if defined(RW_GL3)
+        rw::EngineOpenParams engineOpenParams;
+        memset(&engineOpenParams, 0, sizeof(engineOpenParams));
+        engineOpenParams.window = (__bridge void *)view.layer;
+        engineOpenParams.width = width;
+        engineOpenParams.height = height;
+        engineOpenParams.windowtitle = RsGlobal.appName;
+        void *rwInitializeParam = &engineOpenParams;
+        IOS_Logf("[ios] [game] EngineOpenParams: window(layer)=%p size=%dx%d "
+                 "title=%s\n",
+                 engineOpenParams.window, engineOpenParams.width,
+                 engineOpenParams.height,
+                 engineOpenParams.windowtitle != __null ?
+                     engineOpenParams.windowtitle : "(null)");
+#else
+        // RW_GL3 is always defined by cmake/ios/IOSFunctions.cmake; keep this
+        // branch only so the file still compiles if that ever changes.
+        void *rwInitializeParam = __null;
+        IOS_Log("[ios] [game] WARNING: RW_GL3 is not defined; "
+                "RsRwInitialize receives no EngineOpenParams");
+#endif
+
         RsGlobal.maximumWidth = width;
         RsGlobal.maximumHeight = height;
         RsGlobal.width = width;
@@ -1451,13 +1528,14 @@ static void *IOS_GameThread(void *arg)
         }
 
         IOS_Log("[ios] [game] stage: rsRWINITIALIZE");
-        if (RsEventHandler(rsRWINITIALIZE, __null) == rsEVENTERROR) {
+        if (RsEventHandler(rsRWINITIALIZE, rwInitializeParam) == rsEVENTERROR) {
             IOS_Log("[ios] [game] FAILED: RsEventHandler(rsRWINITIALIZE)");
             RsEventHandler(rsTERMINATE, __null);
             [view teardownGraphics];
             gIOSQuitRequested = true;
             return __null;
         }
+        IOS_Log("[ios] [game] stage: rsRWINITIALIZE completed");
 
         bool quit = false;
 
