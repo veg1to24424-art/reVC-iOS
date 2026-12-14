@@ -43,6 +43,12 @@ struct ALDEVICEINFO {
 	void SetName(const char *name)
 	{
 		if(strDeviceName) delete[] strDeviceName;
+		strDeviceName = NULL;
+
+		/* Never call strlen() on a NULL/empty alcGetString() result. */
+		if (name == NULL || name[0] == '\0')
+			return;
+
 		strDeviceName = new char[strlen(name) + 1];
 		strcpy(strDeviceName, name);
 	}

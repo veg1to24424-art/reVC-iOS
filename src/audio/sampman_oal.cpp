@@ -174,19 +174,48 @@ add_providers()
 	static ALDeviceList DeviceList;
 	ALDeviceList *pDeviceList = &DeviceList;
 
-	if ((pDeviceList) && (pDeviceList->GetNumDevices()))
+	/*
+	 * Default provider: used whenever no device could be enumerated. Apple's
+	 * OpenAL.framework does not implement ALC_ALL_DEVICES_SPECIFIER (its
+	 * alcGetString returns NULL there) and may also refuse an enumerated device
+	 * name; providers[0].id == NULL makes cSampleManager::Initialise call
+	 * alcOpenDevice(NULL), i.e. the system default device.
+	 */
+	providers[0].id = NULL;
+	strcpy(providers[0].name, "OPENAL SOFT");
+	providers[0].sources = MAX_DIGITAL_MIXER_CHANNELS;
+	providers[0].bSupportsFx = false;
+	SampleManager.Set3DProviderName(0, providers[0].name);
+	for (int j = 1; j < MAXPROVIDERS; j++)
+		SampleManager.Set3DProviderName(j, NULL);
+	SampleManager.SetNum3DProvidersAvailable(1);
+	defaultProvider = 0;
+
+	const unsigned int numDevices = pDeviceList ? pDeviceList->GetNumDevices() : 0;
+	if (numDevices != 0)
 	{
-		const int devNumber = Min(pDeviceList->GetNumDevices(), MAXPROVIDERS);
+		const int devNumber = Min((int)numDevices, MAXPROVIDERS);
 		int n = 0;
 		
 		//for (int i = 0; i < devNumber; i++) 
 		int i = pDeviceList->GetDefaultDevice();
+		if (i < 0 || i >= devNumber) {
+#ifdef IOS
+			fprintf(stderr, "[ios] [audio] add_providers: default index %d out of range (devices=%u); using 0\n",
+			        i, numDevices);
+			fflush(stderr);
+#endif
+			i = 0;
+		}
 		{
 			if ( n < MAXPROVIDERS )
 			{ 
 				providers[n].id = pDeviceList->GetDeviceName(i);
 				strcpy(providers[n].name, "OPENAL SOFT");
 				providers[n].sources = pDeviceList->GetMaxNumSources(i);
+				/* A failed source probe must not disable the mixer: use the context request size. */
+				if (providers[n].sources <= 0)
+					providers[n].sources = MAX_DIGITAL_MIXER_CHANNELS;
 				SampleManager.Set3DProviderName(n, providers[n].name);
 				n++;
 			}
@@ -857,10 +886,21 @@ cSampleManager::Initialise(void)
 	}
 
 	add_providers();
+#ifdef IOS
+	fprintf(stderr, "[ios] [audio] add_providers done: providers=%d provider0=%s sources=%d\n",
+	        (int)m_nNumberOfProviders, providers[0].name, providers[0].sources);
+	fflush(stderr);
+#endif
 
 	{
 		int index = 0;
 		_maxSamples = Min(MAXCHANNELS, providers[index].sources);
+#ifdef IOS
+		fprintf(stderr, "[ios] [audio] provider sources=%d maxSamples=%u providerId=%s\n",
+		        providers[index].sources, _maxSamples,
+		        providers[index].id ? providers[index].id : "(default)");
+		fflush(stderr);
+#endif
 		
 		ALCint attr[] = {ALC_FREQUENCY,MAX_FREQ,
 						ALC_MONO_SOURCES, MAX_DIGITAL_MIXER_CHANNELS - MAX2DCHANNELS,
@@ -874,6 +914,15 @@ cSampleManager::Initialise(void)
 		fflush(stderr);
 #endif
 		ALDevice  = alcOpenDevice(providers[index].id);
+#ifdef IOS
+		if (ALDevice == NULL && providers[index].id != NULL) {
+			/* The enumerated name may not be accepted by Apple's OpenAL; retry the default. */
+			fprintf(stderr, "[ios] [audio] alcOpenDevice(%s) failed; retrying with the default device\n",
+			        providers[index].id);
+			fflush(stderr);
+			ALDevice = alcOpenDevice(NULL);
+		}
+#endif
 #ifdef IOS
 		if (ALDevice == NULL) {
 			fprintf(stderr, "[ios] [audio] alcOpenDevice failed; audio disabled, game continues\n");

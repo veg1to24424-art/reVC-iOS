@@ -24,39 +24,108 @@
 
 #include "aldlist.h"
 
+/*
+ * [ios] [audio] trace: device enumeration happens before the rest of the audio
+ * code, so log straight to stderr with a flush after every line (the iOS
+ * runtime redirects stderr into Documents/reVC_ios_log.txt).
+ */
+#ifdef IOS
+#include <stdio.h>
+#define ALDL_TRACE(...) do { fprintf(stderr, __VA_ARGS__); fputc('\n', stderr); fflush(stderr); } while (0)
+#else
+#define ALDL_TRACE(...) do { } while (0)
+#endif
+
+/*
+ * Hard bounds for the raw alcGetString() device list: it must be a list of
+ * single-NUL terminated names terminated by a double NUL. A NULL or malformed
+ * list must never walk off the buffer inside this constructor.
+ */
+#define ALDL_MAX_LIST_BYTES 4096
+
 #ifdef AUDIO_OAL
 /* 
  * Init call
  */
 ALDeviceList::ALDeviceList()
 {
-	char *devices;
-	int index;
-	const char *defaultDeviceName;
-	const char *actualDeviceName;
+	char *devices = NULL;
+	int index = 0;
+	const unsigned int maxDevices = (unsigned int)(sizeof(aDeviceInfo) / sizeof(aDeviceInfo[0]));
+	const char *defaultDeviceName = NULL;
+	const char *actualDeviceName = NULL;
 
 	// DeviceInfo vector stores, for each enumerated device, it's device name, selection status, spec version #, and extension support
 	nNumOfDevices = 0;
 
-	defaultDeviceIndex = 0;
+	ALDL_TRACE("[ios] [audio] ALDeviceList: enter (enumExt=%d enumerateAll=%d)",
+	           (int)alcIsExtensionPresent(NULL, "ALC_ENUMERATION_EXT"),
+	           (int)alcIsExtensionPresent(NULL, "ALC_ENUMERATE_ALL_EXT"));
 
+	defaultDeviceIndex = 0;
+	filterIndex = 0;
+
+	/*
+	 * ALC_ALL_DEVICES_SPECIFIER belongs to ALC_ENUMERATE_ALL_EXT, which
+	 * Apple's OpenAL.framework does not implement: there alcGetString()
+	 * returns NULL and the old unconditional use crashed with a NULL
+	 * dereference in the while loop below. Only ask for it when the runtime
+	 * actually advertises the extension; otherwise use the base ALC 1.1
+	 * specifiers that every implementation supports.
+	 */
 	if (alcIsExtensionPresent(NULL, "ALC_ENUMERATION_EXT")) {
-		devices = (char *)alcGetString(NULL, ALC_ALL_DEVICES_SPECIFIER);
-		defaultDeviceName = (char *)alcGetString(NULL, ALC_DEFAULT_ALL_DEVICES_SPECIFIER);
+		devices = alcIsExtensionPresent(NULL, "ALC_ENUMERATE_ALL_EXT") ?
+			(char *)alcGetString(NULL, ALC_ALL_DEVICES_SPECIFIER) : NULL;
+		if (devices == NULL) {
+			ALDL_TRACE("[ios] [audio] ALDeviceList: ALC_ALL_DEVICES_SPECIFIER unavailable; using ALC_DEVICE_SPECIFIER");
+			devices = (char *)alcGetString(NULL, ALC_DEVICE_SPECIFIER);
+		}
+		defaultDeviceName = alcIsExtensionPresent(NULL, "ALC_ENUMERATE_ALL_EXT") ?
+			(char *)alcGetString(NULL, ALC_DEFAULT_ALL_DEVICES_SPECIFIER) : NULL;
+		if (defaultDeviceName == NULL)
+			defaultDeviceName = (char *)alcGetString(NULL, ALC_DEFAULT_DEVICE_SPECIFIER);
 		
+		ALDL_TRACE("[ios] [audio] ALDeviceList: alcGetString devices=%p default=%p",
+		           (void *)devices, (void *)defaultDeviceName);
+
+		/* An empty static list keeps the walk below a no-op (never dereference NULL). */
+		static char emptyDeviceList[] = "";
+		if (devices == NULL || devices[0] == '\0') {
+			ALDL_TRACE("[ios] [audio] ALDeviceList: NULL/empty device list; default device fallback");
+			devices = emptyDeviceList;
+		}
+		if (defaultDeviceName == NULL || defaultDeviceName[0] == '\0')
+			defaultDeviceName = devices;
+
+		size_t listBytes = 0;
 		index = 0;
 		// go through device list (each device terminated with a single NULL, list terminated with double NULL)
 		while (*devices != '\0') {
+			size_t nameLen = strlen(devices);
+			listBytes += nameLen + 1;
+			/* Bound both the walk over the raw list and the aDeviceInfo array. */
+			if (listBytes > ALDL_MAX_LIST_BYTES || nNumOfDevices >= maxDevices) {
+				ALDL_TRACE("[ios] [audio] ALDeviceList: device list truncated (entries=%d bytes=%d)",
+				           (int)nNumOfDevices, (int)listBytes);
+				break;
+			}
 			if (strcmp(defaultDeviceName, devices) == 0) {
 				defaultDeviceIndex = index;
 			}
 			ALCdevice *device = alcOpenDevice(devices);
+			ALDL_TRACE("[ios] [audio] ALDeviceList: alcOpenDevice(\"%s\") -> %p", devices, (void *)device);
 			if (device) {
 				ALCcontext *context = alcCreateContext(device, NULL);
 				if (context) {
 					alcMakeContextCurrent(context);
 					// if new actual device name isn't already in the list, then add it...
 					actualDeviceName = alcGetString(device, ALC_ALL_DEVICES_SPECIFIER);
+					if ((actualDeviceName == NULL) || (strlen(actualDeviceName) == 0))
+						actualDeviceName = alcGetString(device, ALC_DEVICE_SPECIFIER);
+					if ((actualDeviceName == NULL) || (strlen(actualDeviceName) == 0)) {
+						/* Neither specifier named the open device: use the enumerated one. */
+						actualDeviceName = devices;
+					}
 					if ((actualDeviceName != NULL) && (strlen(actualDeviceName) > 0)) {
 						ALDEVICEINFO &ALDeviceInfo = aDeviceInfo[nNumOfDevices++];
 						ALDeviceInfo.bSelected = true;
@@ -93,18 +162,32 @@ ALDeviceList::ALDeviceList()
 
 						// Get Source Count
 						ALDeviceInfo.uiSourceCount = GetMaxNumSources();
+						ALDL_TRACE("[ios] [audio] ALDeviceList: device %d \"%s\" sources=%u",
+						           (int)(nNumOfDevices - 1), actualDeviceName, ALDeviceInfo.uiSourceCount);
 					}
 					alcMakeContextCurrent(NULL);
 					alcDestroyContext(context);
 				}
 				alcCloseDevice(device);
 			}
-			devices += strlen(devices) + 1;
+			devices += nameLen + 1;
 			index += 1;
 		}
 	}
 
 	ResetFilters();
+
+	/* Keep the default index inside the entries that were actually added. */
+	if (nNumOfDevices == 0) {
+		defaultDeviceIndex = 0;
+	} else if (defaultDeviceIndex < 0 || (unsigned int)defaultDeviceIndex >= nNumOfDevices) {
+		ALDL_TRACE("[ios] [audio] ALDeviceList: default index %d out of range (devices=%d); using 0",
+		           defaultDeviceIndex, (int)nNumOfDevices);
+		defaultDeviceIndex = 0;
+	}
+
+	ALDL_TRACE("[ios] [audio] ALDeviceList: done devices=%d defaultIndex=%d",
+	           (int)nNumOfDevices, defaultDeviceIndex);
 }
 
 /* 
@@ -163,6 +246,9 @@ unsigned int ALDeviceList::GetMaxNumSources(unsigned int index)
  */
 bool ALDeviceList::IsExtensionSupported(int index, unsigned short ext)
 {
+	if (index < 0 || (unsigned int)index >= GetNumDevices())
+		return false;
+
 	return !!(aDeviceInfo[index].Extensions & ext);
 }
 
@@ -171,6 +257,11 @@ bool ALDeviceList::IsExtensionSupported(int index, unsigned short ext)
  */
 int ALDeviceList::GetDefaultDevice()
 {
+	if (nNumOfDevices == 0)
+		return 0;
+	if (defaultDeviceIndex < 0 || (unsigned int)defaultDeviceIndex >= nNumOfDevices)
+		return 0;
+
 	return defaultDeviceIndex;
 }
 
