@@ -63,7 +63,7 @@ index eb78359..81c6d33 100644
          find_package(OpenGL)
          if(TARGET OpenGL::OpenGL)
 diff --git a/src/gl/gl3device.cpp b/src/gl/gl3device.cpp
-index 6a4c8dd..bc6496c 100644
+index 6a4c8dd..479af2e 100644
 --- a/src/gl/gl3device.cpp
 +++ b/src/gl/gl3device.cpp
 @@ -3,6 +3,10 @@
@@ -131,7 +131,7 @@ index 6a4c8dd..bc6496c 100644
  	if(flags & Raster::FLIPWAITVSYNCH)
  		SDL_GL_SetSwapInterval(1);
  	else
-@@ -1603,6 +1628,111 @@ stopSDL2(void)
+@@ -1603,6 +1628,116 @@ stopSDL2(void)
  	SDL_DestroyWindow(glGlobals.window);
  	return 1;
  }
@@ -196,7 +196,12 @@ index 6a4c8dd..bc6496c 100644
 +	glGlobals.modes[0].mode.blueBits = 8;
 +	glGlobals.modes[0].mode.refreshRate = 60;
 +	glGlobals.modes[0].depth = 32;
-+	glGlobals.modes[0].flags = 0;
++	/* The EAGL drawable is the whole "screen". Reporting it as an exclusive
++	 * video mode makes CameraSize() (src/rw/RwHelper.cpp) resize the camera's
++	 * frame/z rasters to the drawable; rw::Raster::create(0,0,0,CAMERA) leaves
++	 * them at 0x0, which turns the im2d transform into 2.0f/0 (and hides every
++	 * 2D draw). */
++	glGlobals.modes[0].flags = VIDEOMODEEXCLUSIVE;
 +
 +	glGlobals.presentWidth = openparams->width;
 +	glGlobals.presentHeight = openparams->height;
@@ -243,7 +248,7 @@ index 6a4c8dd..bc6496c 100644
  #else
  
  static void
-@@ -1772,6 +1902,18 @@ stopGLFW(void)
+@@ -1772,6 +1907,18 @@ stopGLFW(void)
  static int
  initOpenGL(void)
  {
@@ -262,7 +267,7 @@ index 6a4c8dd..bc6496c 100644
  /*
  	// this only works from 3.0 onward,
  	// but luckily GLAD has already taken care of extensions for us
-@@ -1788,14 +1930,25 @@ initOpenGL(void)
+@@ -1788,14 +1935,25 @@ initOpenGL(void)
  //		printf("%d %s\n", i, ext);
  	}
  */
@@ -289,7 +294,7 @@ index 6a4c8dd..bc6496c 100644
  		else
  			shaderDecl = shaderDecl100es;
  	}else{
-@@ -1805,6 +1958,17 @@ initOpenGL(void)
+@@ -1805,6 +1963,17 @@ initOpenGL(void)
  			shaderDecl = shaderDecl120;
  	}
  
@@ -307,7 +312,7 @@ index 6a4c8dd..bc6496c 100644
  #ifndef RW_GL_USE_UBOS
  	u_alphaRef = registerUniform("u_alphaRef", UNIFORM_VEC4);
  	u_fogData = registerUniform("u_fogData", UNIFORM_VEC4);
-@@ -1890,9 +2054,24 @@ initOpenGL(void)
+@@ -1890,9 +2059,24 @@ initOpenGL(void)
  	defaultShader_fullLight_noAT = Shader::create(vs_fullLight, fs_noAT);
  	assert(defaultShader_fullLight_noAT);
  
@@ -332,7 +337,7 @@ index 6a4c8dd..bc6496c 100644
  	return 1;
  }
  
-@@ -1920,6 +2099,10 @@ termOpenGL(void)
+@@ -1920,6 +2104,10 @@ termOpenGL(void)
  static int
  finalizeOpenGL(void)
  {
@@ -343,7 +348,7 @@ index 6a4c8dd..bc6496c 100644
  	return 1;
  }
  
-@@ -2007,6 +2190,105 @@ deviceSystemSDL2(DeviceReq req, void *arg, int32 n)
+@@ -2007,6 +2195,105 @@ deviceSystemSDL2(DeviceReq req, void *arg, int32 n)
  	return 1;
  }
  
@@ -449,7 +454,7 @@ index 6a4c8dd..bc6496c 100644
  #else
  
  static int
-@@ -2113,7 +2395,9 @@ Device renderdevice = {
+@@ -2113,7 +2400,9 @@ Device renderdevice = {
  	gl3::im3DRenderPrimitive,
  	gl3::im3DRenderIndexedPrimitive,
  	gl3::im3DEnd,
@@ -460,6 +465,216 @@ index 6a4c8dd..bc6496c 100644
  	gl3::deviceSystemSDL2
  #else
  	gl3::deviceSystemGLFW
+diff --git a/src/gl/gl3immed.cpp b/src/gl/gl3immed.cpp
+index b66b7e5..2db543d 100644
+--- a/src/gl/gl3immed.cpp
++++ b/src/gl/gl3immed.cpp
+@@ -50,6 +50,89 @@ static int primTypeMap[] = {
+ 	GL_POINTS
+ };
+ 
++// ---------------------------------------------------------------------------
++// iOS diagnostics / null guards.
++//
++// The loading screen is the first thing that draws through im2d (a full-screen
++// quad in LoadingScreen() -> DoRWStuffStartOfFrame -> CSprite2d::DrawRect),
++// long before the world or any 3D geometry exists. im2DSetXform() converts the
++// vertices with engine->currentCamera->frameBuffer->width/height, and
++// frameBuffer lives at offset 0x190 (400) in rw::Camera: a camera that was
++// never begun (or already destroyed) made the very first DrawRect fault at
++// address 0x190 instead of simply drawing nothing. These helpers log the state
++// (flushed, so the line survives a crash) and let the callers bail out safely.
++// ---------------------------------------------------------------------------
++
++static int32 im2dGoodDraws;	// how many usable draws have been traced
++static int32 im2dBadDraws;	// how many draws were skipped (spam guard)
++
++static void
++im2DSkip(const char *where, const char *reason)
++{
++	if(im2dBadDraws < 16 || (im2dBadDraws % 600) == 0){
++		fprintf(stderr, "[ios] [gl3] %s: %s; skipping the draw\n",
++			where, reason);
++		fflush(stderr);
++	}
++	im2dBadDraws++;
++}
++
++// Returns the camera when it is safe to build the im2d transform, otherwise
++// logs what is missing and returns nil.
++static Camera*
++im2DCurrentCamera(const char *where)
++{
++	Camera *cam = nil;
++
++	if(engine != nil)
++		cam = engine->currentCamera;
++
++	if(cam != nil && cam->frameBuffer != nil)
++		return cam;
++
++	if(im2dBadDraws < 16 || (im2dBadDraws % 600) == 0){
++		fprintf(stderr,
++			"[ios] [gl3] %s: no usable camera (engine=%p currentCamera=%p "
++			"frameBuffer=%p); skipping the draw instead of dereferencing "
++			"NULL (frameBuffer is at 0x190)\n",
++			where, (void*)engine, (void*)cam,
++			cam != nil ? (void*)cam->frameBuffer : nil);
++		fflush(stderr);
++	}
++	im2dBadDraws++;
++	return nil;
++}
++
++// Log the first few good draws so the device log proves the camera/framebuffer
++// the im2d transform is built from (width/height are the real raster size).
++static void
++im2DTraceGoodDraw(const char *where, int32 primType, int32 numVertices,
++                  Camera *cam)
++{
++	int32 w = cam->frameBuffer->width;
++	int32 h = cam->frameBuffer->height;
++
++	if(im2dGoodDraws >= 3)
++		return;
++	im2dGoodDraws++;
++
++	if(w <= 0 || h <= 0){
++		w = glGlobals.winWidth;
++		h = glGlobals.winHeight;
++		fprintf(stderr,
++			"[ios] [gl3] %s: prim=%d vertices=%d camera=%p framebuffer "
++			"raster has no size; using the drawable %dx%d\n",
++			where, primType, numVertices, (void*)cam, w, h);
++	}else{
++		fprintf(stderr,
++			"[ios] [gl3] %s: prim=%d vertices=%d camera=%p framebuffer=%dx%d "
++			"shader=%p\n",
++			where, primType, numVertices, (void*)cam, w, h,
++			(void*)im2dShader);
++	}
++	fflush(stderr);
++}
++
+ void
+ openIm2D(void)
+ {
+@@ -86,7 +169,10 @@ closeIm2D(void)
+ #ifdef RW_GL_USE_VAOS
+ 	glDeleteVertexArrays(1, &im2DVao);
+ #endif
+-	im2dShader->destroy();
++	// openIm2D() can fail (Shader::create returns nil when the ES shader does
++	// not compile); don't fault during shutdown in that case.
++	if(im2dShader != nil)
++		im2dShader->destroy();
+ 	im2dShader = nil;
+ }
+ 
+@@ -116,9 +202,34 @@ im2DSetXform(void)
+ {
+ 	GLfloat xform[4];
+ 	Camera *cam;
+-	cam = (Camera*)engine->currentCamera;
+-	xform[0] = 2.0f/cam->frameBuffer->width;
+-	xform[1] = -2.0f/cam->frameBuffer->height;
++	int32 w, h;
++
++	// engine->currentCamera is only set by Camera::beginUpdate; a draw before
++	// the first RsCameraBeginUpdate() used to read NULL->frameBuffer (0x190).
++	cam = im2DCurrentCamera("im2DSetXform");
++	if(cam == nil)
++		return;	// keep the last transform, the caller skips this draw
++
++	w = cam->frameBuffer->width;
++	h = cam->frameBuffer->height;
++	if(w <= 0 || h <= 0){
++		// rw::Raster::create(0,0,0,CAMERA) leaves a 0x0 raster until
++		// CameraSize() resizes it; the GL viewport already covers the EAGL
++		// drawable, so use that instead of dividing by zero.
++		w = glGlobals.winWidth;
++		h = glGlobals.winHeight;
++	}
++	if(w <= 0 || h <= 0){
++		im2DSkip("im2DSetXform", "no camera and no drawable size");
++		return;
++	}
++	if(u_xform < 0){
++		im2DSkip("im2DSetXform", "u_xform is not registered");
++		return;
++	}
++
++	xform[0] = 2.0f/w;
++	xform[1] = -2.0f/h;
+ 	xform[2] = -1.0f;
+ 	xform[3] = 1.0f;
+ 	setUniform(u_xform, xform);
+@@ -128,6 +239,32 @@ im2DSetXform(void)
+ void
+ im2DRenderPrimitive(PrimitiveType primType, void *vertices, int32 numVertices)
+ {
++	Camera *cam;
++	int32 prim = (int32)primType;
++
++	// This used to go straight to engine->currentCamera (frameBuffer at 0x190)
++	// and to primTypeMap[prim]. Trace the state first and skip the bad draws.
++	cam = im2DCurrentCamera("im2DRenderPrimitive");
++	if(cam == nil)
++		return;
++	if(vertices == nil || numVertices <= 0){
++		im2DSkip("im2DRenderPrimitive", "no vertices");
++		return;
++	}
++	if(prim <= 0 || prim >= (int32)nelem(primTypeMap)){
++		im2DSkip("im2DRenderPrimitive", "invalid primitive type");
++		return;
++	}
++	if(im2dOverrideShader == nil && im2dShader == nil){
++		im2DSkip("im2DRenderPrimitive", "im2d shader is NULL (openIm2D failed?)");
++		return;
++	}
++	if(im2DVbo == 0){
++		im2DSkip("im2DRenderPrimitive", "im2d vertex buffer is 0 (openIm2D failed?)");
++		return;
++	}
++	im2DTraceGoodDraw("im2DRenderPrimitive", prim, numVertices, cam);
++
+ #ifdef RW_GL_USE_VAOS
+ 	glBindVertexArray(im2DVao);
+ #endif
+@@ -158,6 +295,32 @@ im2DRenderIndexedPrimitive(PrimitiveType primType,
+ 	void *vertices, int32 numVertices,
+ 	void *indices, int32 numIndices)
+ {
++	Camera *cam;
++	int32 prim = (int32)primType;
++
++	// Same guards as im2DRenderPrimitive: the indexed path also calls
++	// im2DSetXform() and indexes primTypeMap[] with a caller-supplied value.
++	cam = im2DCurrentCamera("im2DRenderIndexedPrimitive");
++	if(cam == nil)
++		return;
++	if(vertices == nil || numVertices <= 0 || indices == nil || numIndices <= 0){
++		im2DSkip("im2DRenderIndexedPrimitive", "no vertices/indices");
++		return;
++	}
++	if(prim <= 0 || prim >= (int32)nelem(primTypeMap)){
++		im2DSkip("im2DRenderIndexedPrimitive", "invalid primitive type");
++		return;
++	}
++	if(im2dOverrideShader == nil && im2dShader == nil){
++		im2DSkip("im2DRenderIndexedPrimitive", "im2d shader is NULL (openIm2D failed?)");
++		return;
++	}
++	if(im2DVbo == 0 || im2DIbo == 0){
++		im2DSkip("im2DRenderIndexedPrimitive", "im2d buffers are 0 (openIm2D failed?)");
++		return;
++	}
++	im2DTraceGoodDraw("im2DRenderIndexedPrimitive", prim, numVertices, cam);
++
+ #ifdef RW_GL_USE_VAOS
+ 	glBindVertexArray(im2DVao);
+ #endif
 diff --git a/src/gl/gl3raster.cpp b/src/gl/gl3raster.cpp
 index b7c3941..34d1e62 100644
 --- a/src/gl/gl3raster.cpp

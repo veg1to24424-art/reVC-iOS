@@ -1561,12 +1561,41 @@ void psTerminate(void)
 
 void psCameraShowRaster(RwCamera *camera)
 {
+    // The frame loop (IOS_GameThread) presents the EAGL drawable after every
+    // rsIDLE, and rw::gl3::showRaster is a no-op on iOS (see the
+    // cmake/ios/librw-ios.patch shim), so there is nothing to flip here.
     (void)camera;
 }
 
 RwBool psCameraBeginUpdate(RwCamera *camera)
 {
-    (void)camera;
+    static bool tracedFirstBegin = false;
+
+    if (camera == __null) {
+        IOS_Log("[ios] [init] RsCameraBeginUpdate: camera is NULL; skipping "
+                "the frame (nothing will be drawn)");
+        return FALSE;
+    }
+
+    // This used to be a stub that returned TRUE without beginning the camera.
+    // librw only assigns rw::engine->currentCamera inside Camera::beginUpdate
+    // (vendor/librw/src/camera.cpp, defaultBeginUpdateCB), so currentCamera
+    // stayed NULL for the whole boot and the first CSprite2d::DrawRect of the
+    // loading screen faulted at 0x190 in rw::gl3::im2DRenderPrimitive
+    // (im2DSetXform does cam->frameBuffer with cam == NULL; frameBuffer sits at
+    // offset 400 == 0x190 in rw::Camera). Go through RenderWare exactly like
+    // glfw.cpp/sdl2.cpp do.
+    if (RwCameraBeginUpdate(camera) == __null) {
+        IOS_Log("[ios] [init] RsCameraBeginUpdate: RwCameraBeginUpdate failed");
+        return FALSE;
+    }
+
+    if (!tracedFirstBegin) {
+        tracedFirstBegin = true;
+        IOS_Logf("[ios] [init] RsCameraBeginUpdate: first camera begun "
+                 "(camera=%p); rw::engine->currentCamera is now set",
+                 (void *)camera);
+    }
     return TRUE;
 }
 

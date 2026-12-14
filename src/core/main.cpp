@@ -213,13 +213,50 @@ DoRWStuffStartOfFrame(int16 TopRed, int16 TopGreen, int16 TopBlue, int16 BottomR
 	CRGBA TopColor(TopRed, TopGreen, TopBlue, Alpha);
 	CRGBA BottomColor(BottomRed, BottomGreen, BottomBlue, Alpha);
 
+#ifdef IOS
+	// RSSprite/DrawRect below ends up in rw::gl3::im2DSetXform, which turns
+	// rw::engine->currentCamera into screen coordinates. Without a camera
+	// (never begun, or already destroyed during shutdown) librw would read
+	// NULL->frameBuffer at offset 0x190 and die with SIGSEGV, so refuse to
+	// draw instead and say why.
+	if (Scene.camera == nil) {
+		fprintf(stderr, "[ios] [init] DoRWStuffStartOfFrame: Scene.camera is "
+			"NULL; skipping the frame (nothing will be drawn)\n");
+		fflush(stderr);
+		return false;
+	}
+#endif
 	CDraw::CalculateAspectRatio();
 	CameraSize(Scene.camera, nil, SCREEN_VIEWWINDOW, SCREEN_ASPECT_RATIO);
 	CVisibilityPlugins::SetRenderWareCamera(Scene.camera);
 	RwCameraClear(Scene.camera, &TopColor.rwRGBA, CLEARMODE);
 
 	if(!RsCameraBeginUpdate(Scene.camera))
+	{
+#ifdef IOS
+		fprintf(stderr, "[ios] [init] DoRWStuffStartOfFrame: "
+			"RsCameraBeginUpdate failed; skipping the frame\n");
+		fflush(stderr);
+#endif
 		return false;
+	}
+
+#ifdef IOS
+	{
+		// One line per boot proves the frame is renderable: the camera is
+		// begun (rw::engine->currentCamera is set) and its framebuffer has a
+		// usable size for the im2d transform.
+		static bool tracedFirstFrame = false;
+		if (!tracedFirstFrame) {
+			tracedFirstFrame = true;
+			fprintf(stderr, "[ios] [init] DoRWStuffStartOfFrame: first frame "
+				"with camera=%p drawable=%dx%d\n",
+				(void *)Scene.camera, (int)RsGlobal.width,
+				(int)RsGlobal.height);
+			fflush(stderr);
+		}
+	}
+#endif
 
 	CSprite2d::InitPerFrame();
 

@@ -4,3 +4,8 @@ vendor/* linguist-vendored
 # Shell scripts are executed by /bin/sh on the macOS CI runner (and on macOS
 # build hosts); they must keep LF endings even on a Windows checkout.
 cmake/ios/*.sh text eol=lf
+# librw-ios.patch is applied with `git -C vendor/librw apply`, which copies the
+# patch's line endings into the submodule. A CRLF checkout would therefore
+# rewrite every touched file in vendor/librw to CRLF (and make the re-exported
+# patch a whole-file diff), so keep it LF everywhere.
+cmake/ios/*.patch text eol=lf
