@@ -96,6 +96,23 @@
 #include "TexturePools.h"
 #endif
 
+#ifdef IOS
+// Startup tracing -----------------------------------------------------------
+// On a device stderr is redirected to Documents/reVC_ios_log.txt. Every step
+// of the boot sequence is logged and flushed *before* the call so the last
+// line of the log names the exact function if the process dies (the iOS SIGBUS
+// backtrace() dump can come back empty). No-op on the other platforms.
+static void
+IOS_InitTrace(const char *step)
+{
+	fprintf(stderr, "[ios] [init] %s\n", step);
+	fflush(stderr);
+}
+#  define IOS_INIT_STEP(step) IOS_InitTrace(step)
+#else
+#  define IOS_INIT_STEP(step) ((void)0)
+#endif
+
 eLevelName CGame::currLevel;
 int32 CGame::currArea;
 bool CGame::bDemoMode = true;
@@ -266,8 +283,11 @@ CGame::InitialiseRenderWare(void)
 #endif // LIBRW
 
 	PUSH_MEMID(MEMID_TEXTURES);
+	IOS_INIT_STEP("InitialiseRenderWare: CFont::Initialise (MODELS/FONTS.TXD)");
 	CFont::Initialise();
+	IOS_INIT_STEP("InitialiseRenderWare: CHud::Initialise");
 	CHud::Initialise();
+	IOS_INIT_STEP("InitialiseRenderWare: CPlayerSkin::Initialise");
 	CPlayerSkin::Initialise();
 	POP_MEMID();
 
@@ -321,15 +341,37 @@ void CGame::ShutdownRenderWare(void)
 
 bool CGame::InitialiseOnceAfterRW(void)
 {
+	IOS_INIT_STEP("InitialiseOnceAfterRW: enter (fonts already loaded by InitialiseRenderWare)");
+
+	IOS_INIT_STEP("InitialiseOnceAfterRW: TheText.Load (TEXT/<language>.GXT)");
 	TheText.Load();
+
+	IOS_INIT_STEP("InitialiseOnceAfterRW: CTimer::Initialise");
 	CTimer::Initialise();
+
+	IOS_INIT_STEP("InitialiseOnceAfterRW: CTempColModels::Initialise");
 	CTempColModels::Initialise();
+
+	IOS_INIT_STEP("InitialiseOnceAfterRW: mod_HandlingManager.Initialise (DATA/HANDLING.CFG)");
 	mod_HandlingManager.Initialise();
+
+	IOS_INIT_STEP("InitialiseOnceAfterRW: CSurfaceTable::Initialise (DATA/SURFACE.DAT)");
 	CSurfaceTable::Initialise("DATA\\SURFACE.DAT");
+
+	IOS_INIT_STEP("InitialiseOnceAfterRW: CPedStats::Initialise (DATA/PEDSTATS.DAT)");
 	CPedStats::Initialise();
+
+	IOS_INIT_STEP("InitialiseOnceAfterRW: CTimeCycle::Initialise (DATA/TIMECYC.DAT)");
 	CTimeCycle::Initialise();
 #ifdef GTA_PS2
 	LoadingScreen("Loading the Game", "Initialising audio", GetRandomSplashScreen());
+#endif
+#ifdef AUDIO_OAL
+	IOS_INIT_STEP("InitialiseOnceAfterRW: DMAudio.Initialise (OpenAL)");
+#elif defined(AUDIO_MSS)
+	IOS_INIT_STEP("InitialiseOnceAfterRW: DMAudio.Initialise (MSS)");
+#else
+	IOS_INIT_STEP("InitialiseOnceAfterRW: DMAudio.Initialise");
 #endif
 	DMAudio.Initialise();
 
@@ -347,12 +389,14 @@ bool CGame::InitialiseOnceAfterRW(void)
 	DMAudio.SetCurrent3DProvider(FrontEndMenuManager.m_nPrefsAudio3DProviderIndex);
 	DMAudio.SetSpeakerConfig(FrontEndMenuManager.m_PrefsSpeakers);
 #endif
+	IOS_INIT_STEP("InitialiseOnceAfterRW: DMAudio volume / acoustic settings");
 	DMAudio.SetDynamicAcousticModelingStatus(FrontEndMenuManager.m_PrefsDMA);
 	DMAudio.SetMusicMasterVolume(FrontEndMenuManager.m_PrefsMusicVolume);
 	DMAudio.SetEffectsMasterVolume(FrontEndMenuManager.m_PrefsSfxVolume);
 	DMAudio.SetEffectsFadeVol(127);
 	DMAudio.SetMusicFadeVol(127);
 #endif
+	IOS_INIT_STEP("InitialiseOnceAfterRW: done");
 	return true;
 }
 
@@ -373,9 +417,11 @@ bool CGame::Initialise(const char* datFile)
 	// TODO: upload VU0 collision code here
 #endif
 
+	IOS_INIT_STEP("CGame::Initialise: CPools::Initialise");
 	CPools::Initialise();
 
 #ifndef GTA_PS2
+	IOS_INIT_STEP("CGame::Initialise: CIniFile::LoadIniFile");
 #ifdef PED_CAR_DENSITY_SLIDERS
 	// Load density values from gta3.ini only if our reVC.ini have them 0.6f
 	if (CIniFile::PedNumberMultiplier == 0.6f && CIniFile::CarNumberMultiplier == 0.6f)
@@ -389,7 +435,9 @@ bool CGame::Initialise(const char* datFile)
 	currArea = AREA_MAIN_MAP;
 
 	PUSH_MEMID(MEMID_TEXTURES);
+	IOS_INIT_STEP("CGame::Initialise: generic TXD (splash)");
 	LoadingScreen("Loading the Game", "Loading generic textures", GetRandomSplashScreen());
+	IOS_INIT_STEP("CGame::Initialise: CTxdStore::AddTxdSlot(\"generic\")");
 	gameTxdSlot = CTxdStore::AddTxdSlot("generic");
 	CTxdStore::Create(gameTxdSlot);
 	CTxdStore::AddRef(gameTxdSlot);
@@ -399,6 +447,7 @@ bool CGame::Initialise(const char* datFile)
 	CustomPipes::SetTxdFindCallback();
 #endif
 
+	IOS_INIT_STEP("CGame::Initialise: particle TXD (MODELS/PARTICLE.TXD)");
 	LoadingScreen("Loading the Game", "Loading particles", nil);
 	int particleTxdSlot = CTxdStore::AddTxdSlot("particle");
 	CTxdStore::LoadTxd(particleTxdSlot, "MODELS/PARTICLE.TXD");
@@ -411,61 +460,77 @@ bool CGame::Initialise(const char* datFile)
 	CDma::SyncChannel(0, true);
 #endif
 
+	IOS_INIT_STEP("CGame::Initialise: CGameLogic/References/Camera/Paths");
 	CGameLogic::InitAtStartOfGame();
 	CReferences::Init();
 	TheCamera.Init();
 	TheCamera.SetRwCamera(Scene.camera);
 	CDebug::DebugInitTextBuffer();
+	IOS_INIT_STEP("CGame::Initialise: ThePaths");
 	ThePaths.Init();
 	ThePaths.AllocatePathFindInfoMem(4500);
+	IOS_INIT_STEP("CGame::Initialise: CScriptPaths::Init");
 	CScriptPaths::Init();
+	IOS_INIT_STEP("CGame::Initialise: CWeather::Init");
 	CWeather::Init();
 	CCullZones::Init();
 	COcclusion::Init();
 	CCollision::Init();
 	CSetPieces::Init();
+	IOS_INIT_STEP("CGame::Initialise: CTheZones::Init");
 	CTheZones::Init();
 	CUserDisplay::Init();
+	IOS_INIT_STEP("CGame::Initialise: CMessages::Init");
 	CMessages::Init();
 	CMessages::ClearAllMessagesDisplayedByGame();
 	CRecordDataForGame::Init();
 	CRestart::Initialise();
 
 	PUSH_MEMID(MEMID_WORLD);
+	IOS_INIT_STEP("CGame::Initialise: CWorld::Initialise");
 	CWorld::Initialise();
 	POP_MEMID();
 
 	PUSH_MEMID(MEMID_TEXTURES);
+	IOS_INIT_STEP("CGame::Initialise: CParticle::Initialise");
 	CParticle::Initialise();
 	POP_MEMID();
 
 	PUSH_MEMID(MEMID_ANIMATION);
+	IOS_INIT_STEP("CGame::Initialise: CAnimManager/CCutsceneMgr::Initialise");
 	CAnimManager::Initialise();
 	CCutsceneMgr::Initialise();
 	POP_MEMID();
 
 	PUSH_MEMID(MEMID_CARS);
+	IOS_INIT_STEP("CGame::Initialise: CCarCtrl::Init");
 	CCarCtrl::Init();
 	POP_MEMID();
 
 	PUSH_MEMID(MEMID_DEF_MODELS);
 	InitModelIndices();
+	IOS_INIT_STEP("CGame::Initialise: CModelInfo::Initialise");
 	CModelInfo::Initialise();
 	CPickups::Init();
 	CTheCarGenerators::Init();
 
+	IOS_INIT_STEP("CGame::Initialise: CdStreamAddImage(MODELS\\GTA3.IMG)");
 	CdStreamAddImage("MODELS\\GTA3.IMG");
 
+	IOS_INIT_STEP("CGame::Initialise: CFileLoader::LoadLevel(DATA\\DEFAULT.DAT)");
 	CFileLoader::LoadLevel("DATA\\DEFAULT.DAT");
+	IOS_INIT_STEP("CGame::Initialise: CFileLoader::LoadLevel(DATA\\GTA_VC.DAT)");
 	CFileLoader::LoadLevel(datFile);
 
 	LoadingScreen("Loading the Game", "Add Particles", nil);
 	CWorld::AddParticles();
 	CVehicleModelInfo::LoadVehicleColours();
 	CVehicleModelInfo::LoadEnvironmentMaps();
+	IOS_INIT_STEP("CGame::Initialise: CTheZones::PostZoneCreation");
 	CTheZones::PostZoneCreation();
 	POP_MEMID();
 
+	IOS_INIT_STEP("CGame::Initialise: ThePaths.PreparePathData / LoadPlayerSkin");
 	LoadingScreen("Loading the Game", "Setup paths", nil);
 	ThePaths.PreparePathData();
 	for (int i = 0; i < NUMPLAYERS; i++)
@@ -473,12 +538,14 @@ bool CGame::Initialise(const char* datFile)
 	CWorld::Players[0].LoadPlayerSkin();
 	TestModelIndices();
 
+	IOS_INIT_STEP("CGame::Initialise: CWaterLevel::Initialise(DATA\\WATER.DAT)");
 	LoadingScreen("Loading the Game", "Setup water", nil);
 	CWaterLevel::Initialise("DATA\\WATER.DAT");
 	TheConsole.Init();
 	CDraw::SetFOV(120.0f);
 	CDraw::ms_fLODDistance = 500.0f;
 
+	IOS_INIT_STEP("CGame::Initialise: CStreaming::LoadInitialVehicles/Peds/Buildings");
 	LoadingScreen("Loading the Game", "Setup streaming", nil);
 	CStreaming::LoadInitialVehicles();
 	CStreaming::LoadInitialPeds();
@@ -487,6 +554,7 @@ bool CGame::Initialise(const char* datFile)
 	CStreaming::RemoveIslandsNotUsed(currLevel);
 	printf("Streaming uses %zuK of its memory", CStreaming::ms_memoryUsed / 1024); // original modifier was %d
 
+	IOS_INIT_STEP("CGame::Initialise: CAnimManager::LoadAnimFiles");
 	LoadingScreen("Loading the Game", "Load animations", GetRandomSplashScreen());
 	PUSH_MEMID(MEMID_ANIMATION);
 	CAnimManager::LoadAnimFiles();
@@ -500,6 +568,7 @@ bool CGame::Initialise(const char* datFile)
 #ifdef SCREEN_DROPLETS
 	ScreenDroplets::Initialise();
 #endif
+	IOS_INIT_STEP("CGame::Initialise: CRenderer::Init");
 	LoadingScreen("Loading the Game", "Find big buildings", nil);
 	CRenderer::Init();
 
@@ -526,6 +595,7 @@ bool CGame::Initialise(const char* datFile)
 	CSceneEdit::Initialise();
 #endif
 
+	IOS_INIT_STEP("CGame::Initialise: CTheScripts::Init");
 	LoadingScreen("Loading the Game", "Load scripts", nil);
 	PUSH_MEMID(MEMID_SCRIPT);
 	CTheScripts::Init();
@@ -584,8 +654,10 @@ bool CGame::Initialise(const char* datFile)
 #endif
 
 
+	IOS_INIT_STEP("CGame::Initialise: DMAudio.SetStartingTrackPositions/ChangeMusicMode");
 	DMAudio.SetStartingTrackPositions(TRUE);
 	DMAudio.ChangeMusicMode(MUSICMODE_GAME);
+	IOS_INIT_STEP("CGame::Initialise: done");
 	return true;
 }
 

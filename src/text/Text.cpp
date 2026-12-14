@@ -79,9 +79,29 @@ CText::Load(void)
 
 	file = CFileMgr::OpenFile(filename, "rb");
 
+	if (file == 0) {
+#ifdef IOS
+		// CFileMgr::OpenFile returns 0 on failure. Reading through fd 0 would
+		// call fread() with a NULL FILE* (myfiles[0].file) and take the whole
+		// process down with no usable backtrace. Leave the text arrays empty
+		// instead: FIX_BUGS makes CKeyArray::Update() a no-op and CKeyArray::Search
+		// only walks numEntries == 0, so the arrays stay safe (the UI then shows
+		// key names rather than translated strings).
+		fprintf(stderr, "[ios] [text] CText::Load: could not open TEXT/%s\n",
+		        filename);
+		fflush(stderr);
+#endif
+		CFileMgr::SetDir("");
+		return;
+	}
+
 	offset = 0;
-	while (!tkey_loaded || !tdat_loaded) {
+	// Bound the chunk loop so a truncated or foreign GXT cannot spin forever.
+	int chunkGuard = 0;
+	while ((!tkey_loaded || !tdat_loaded) && chunkGuard++ < 65536) {
 		ReadChunkHeader(&m_ChunkHeader, file, &offset);
+		if (m_ChunkHeader.size == 0 && CFileMgr::GetErrorReadWrite(file))
+			break;	// unexpected EOF before both TKEY and TDAT were seen
 		if (m_ChunkHeader.size != 0) {
 			if (strncmp(m_ChunkHeader.magic, "TABL", 4) == 0) {
 				MissionTextOffsets.Load(m_ChunkHeader.size, file, &offset, 0x58000);

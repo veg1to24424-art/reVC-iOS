@@ -1738,8 +1738,20 @@ FrontendIdle(void)
 void
 InitialiseGame(void)
 {
+#ifdef IOS
+	fprintf(stderr, "[ios] [init] InitialiseGame: LoadingScreen (splash)\n");
+	fflush(stderr);
+#endif
 	LoadingScreen(nil, nil, "loadsc0");
+#ifdef IOS
+	fprintf(stderr, "[ios] [init] InitialiseGame: CGame::Initialise(DATA\\GTA_VC.DAT) enter\n");
+	fflush(stderr);
+#endif
 	CGame::Initialise("DATA\\GTA_VC.DAT");
+#ifdef IOS
+	fprintf(stderr, "[ios] [init] InitialiseGame: CGame::Initialise returned\n");
+	fflush(stderr);
+#endif
 }
 
 #ifdef IOS

@@ -17,7 +17,19 @@ CSurfaceTable::Initialise(Const char *filename)
 	float adhesiveLimit;
 
 	CFileMgr::SetDir("");
-	CFileMgr::LoadFile(filename, work_buff, sizeof(work_buff), "r");
+	ssize_t surfSize = CFileMgr::LoadFile(filename, work_buff, sizeof(work_buff), "r");
+
+	if (surfSize <= 0) {
+		// Missing SURFACE.DAT leaves stale global work_buff contents behind and
+		// the line scanner below has no bounds checks; keep the zeroed table.
+#ifdef IOS
+		fprintf(stderr, "[ios] [init] CSurfaceTable: %s missing/empty (ret %d); keeping zeroed adhesion table\n",
+		        filename, (int)surfSize);
+		fflush(stderr);
+#endif
+		memset(work_buff, 0, sizeof(work_buff));
+		return;
+	}
 
 	line = (char*)work_buff;
 	for(lineno = 0; lineno < NUMADHESIVEGROUPS; lineno++){

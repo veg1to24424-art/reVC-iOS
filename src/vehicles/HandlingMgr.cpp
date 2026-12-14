@@ -1,4 +1,5 @@
 #include "common.h"
+#include <stdio.h>
 
 #include "main.h"
 #include "FileMgr.h"
@@ -149,8 +150,22 @@ cHandlingDataMgr::LoadHandlingData(void)
 	tBikeHandlingData *bikeHandling;
 
 	CFileMgr::SetDir("DATA");
-	CFileMgr::LoadFile(HandlingFilename, work_buff, sizeof(work_buff), "r");
+	ssize_t handlingSize = CFileMgr::LoadFile(HandlingFilename, work_buff, sizeof(work_buff), "r");
 	CFileMgr::SetDir("");
+
+	if (handlingSize <= 0) {
+		// The line scanner below (while(*end != '\n')) has no bounds check, so a
+		// missing HANDLING.CFG would walk past work_buff into unrelated globals
+		// (SIGSEGV/SIGBUS with no useful backtrace). Keep the zeroed handling
+		// data the constructor installed instead.
+#ifdef IOS
+		fprintf(stderr, "[ios] [init] cHandlingDataMgr: DATA/%s missing/empty (ret %d); keeping zeroed handling data\n",
+		        HandlingFilename, (int)handlingSize);
+		fflush(stderr);
+#endif
+		memset(work_buff, 0, sizeof(work_buff));
+		return;
+	}
 
 	start = (char*)work_buff;
 	end = start+1;

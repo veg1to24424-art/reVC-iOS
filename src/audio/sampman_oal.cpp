@@ -782,6 +782,11 @@ cSampleManager::Initialise(void)
 	if ( _bSampmanInitialised )
 		return TRUE;
 
+#ifdef IOS
+	fprintf(stderr, "[ios] [audio] cSampleManager::Initialise enter\n");
+	fflush(stderr);
+#endif
+
 	EFXInit();
 
 	for(int i = 0; i < MAX_STREAMS; i++)
@@ -863,12 +868,47 @@ cSampleManager::Initialise(void)
 						0,
 						};
 		
+#ifdef IOS
+		fprintf(stderr, "[ios] [audio] alcOpenDevice(%s)\n",
+		        providers[index].id ? providers[index].id : "default");
+		fflush(stderr);
+#endif
 		ALDevice  = alcOpenDevice(providers[index].id);
+#ifdef IOS
+		if (ALDevice == NULL) {
+			fprintf(stderr, "[ios] [audio] alcOpenDevice failed; audio disabled, game continues\n");
+			fflush(stderr);
+			return FALSE;
+		}
+#endif
 		ASSERT(ALDevice != NULL);
 		
+#ifdef IOS
+		fprintf(stderr, "[ios] [audio] alcCreateContext\n");
+		fflush(stderr);
+#endif
 		ALContext = alcCreateContext(ALDevice, attr);
+#ifdef IOS
+		if (ALContext == NULL) {
+			// Apple's OpenAL rejects some source-count combinations. Every al*
+			// call below needs a current context, so disable audio cleanly
+			// instead of calling into AL with a NULL context.
+			fprintf(stderr, "[ios] [audio] alcCreateContext failed; audio disabled, game continues\n");
+			fflush(stderr);
+			alcCloseDevice(ALDevice);
+			ALDevice = NULL;
+			return FALSE;
+		}
+#endif
 		ASSERT(ALContext != NULL);
 		
+		// The ASSERT above is compiled out in Release; never call AL without a context.
+		if (ALContext == NULL)
+			return FALSE;
+#ifdef IOS
+		fprintf(stderr, "[ios] [audio] context current; generating stream sources/buffers\n");
+		fflush(stderr);
+#endif
 		alcMakeContextCurrent(ALContext);
 	
 #ifndef IOS
@@ -905,6 +945,10 @@ cSampleManager::Initialise(void)
 		}
 #endif
 
+#ifdef IOS
+		fprintf(stderr, "[ios] [audio] alGenSources(%d)\n", MAX_STREAMS * 2);
+		fflush(stderr);
+#endif
 		alGenSources(MAX_STREAMS*2, ALStreamSources[0]);
 		for ( int32 i = 0; i < MAX_STREAMS; i++ )
 		{
@@ -981,6 +1025,10 @@ cSampleManager::Initialise(void)
 #endif
 
 	{
+#ifdef IOS
+		fprintf(stderr, "[ios] [audio] InitialiseSampleBanks (audio/sfx.SDT / sfx.RAW)\n");
+		fflush(stderr);
+#endif
 		if ( !InitialiseSampleBanks() )
 		{
 			Terminate();
@@ -1026,6 +1074,11 @@ cSampleManager::Initialise(void)
 
 	{
 		_bSampmanInitialised = TRUE;
+#ifdef IOS
+		fprintf(stderr, "[ios] [audio] sample banks loaded; defaultProvider=%d providers=%d\n",
+		        defaultProvider, (int)m_nNumberOfProviders);
+		fflush(stderr);
+#endif
 		
 		if ( defaultProvider >= 0 && defaultProvider < m_nNumberOfProviders )
 		{

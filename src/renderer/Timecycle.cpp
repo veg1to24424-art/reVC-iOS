@@ -162,8 +162,22 @@ CTimeCycle::Initialise(void)
 	debug("Intialising CTimeCycle...\n");
 
 	CFileMgr::SetDir("DATA");
-	CFileMgr::LoadFile("TIMECYC.DAT", work_buff, sizeof(work_buff), "rb");
+	ssize_t timecycSize = CFileMgr::LoadFile("TIMECYC.DAT", work_buff, sizeof(work_buff), "rb");
 	CFileMgr::SetDir("");
+
+	if (timecycSize <= 0) {
+		// The parser below walks work_buff byte by byte with no bounds checks.
+		// On a missing/empty TIMECYC.DAT LoadFile returns -1 and leaves the
+		// previous global work_buff contents in place, so keep the zeroed
+		// timecycle tables instead of running that loop over stale memory.
+#ifdef IOS
+		fprintf(stderr, "[ios] [init] CTimeCycle: DATA/TIMECYC.DAT missing/empty (ret %d); using zeroed tables\n",
+		        (int)timecycSize);
+		fflush(stderr);
+#endif
+		memset(work_buff, 0, sizeof(work_buff));
+		return;
+	}
 
 	line[0] = '\0';
 	bi = 0;

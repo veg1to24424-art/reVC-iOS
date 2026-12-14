@@ -46,6 +46,23 @@
 #include <signal.h>
 #include <dlfcn.h>
 #include <unistd.h>
+#include <stdint.h>
+// ucontext_t / uc_mcontext: gives the interrupted PC/LR/SP/FP when backtrace()
+// cannot unwind (it commonly returns 0 frames through an arm64 signal frame).
+// The type normally lives in <ucontext.h>; fall back to <sys/ucontext.h> and
+// finally skip the register dump if neither is shipped.
+#if defined(__has_include)
+#  if __has_include(<ucontext.h>)
+#    include <ucontext.h>
+#    define IOS_HAVE_UCONTEXT 1
+#  elif __has_include(<sys/ucontext.h>)
+#    include <sys/ucontext.h>
+#    define IOS_HAVE_UCONTEXT 1
+#  endif
+#else
+#  include <ucontext.h>
+#  define IOS_HAVE_UCONTEXT 1
+#endif
 
 // backtrace() / backtrace_symbols_fd() come from <execinfo.h>, which the iOS SDK
 // ships. The __has_include guard only keeps the file buildable on a toolchain
@@ -273,34 +290,167 @@ static void IOS_Log(const char *text)
     fflush(stderr);
 }
 
-// Writes the incoming signal's name plus a backtrace and then leaves. Only
-// async-signal-safe calls are used (write, backtrace, backtrace_symbols_fd);
-// stdio may be unusable after a SIGSEGV.
-static void IOS_CrashHandler(int sig)
+// Async-signal-safe integer formatting: the crash handler cannot use stdio
+// (the process is already corrupt) and snprintf may take locks.
+static void IOS_LogHexU(uintptr_t value)
 {
-    const char *signame = "UNKNOWN";
-    switch (sig) {
-    case SIGSEGV: signame = "SIGSEGV"; break;
-    case SIGBUS:  signame = "SIGBUS";  break;
-    case SIGABRT: signame = "SIGABRT"; break;
-    case SIGILL:  signame = "SIGILL";  break;
-    case SIGFPE:  signame = "SIGFPE";  break;
-    default:      break;
+    static const char digits[] = "0123456789abcdef";
+    char out[2 + sizeof(uintptr_t) * 2];
+    int len = 0;
+    bool started = false;
+    out[len++] = '0';
+    out[len++] = 'x';
+    for (int shift = (int)(sizeof(uintptr_t) * 8) - 4; shift >= 0; shift -= 4) {
+        const unsigned nibble = (unsigned)((value >> shift) & 0xF);
+        if (nibble != 0)
+            started = true;
+        if (started || shift == 0)
+            out[len++] = digits[nibble];
     }
+    IOS_LogRawSize(out, (size_t)len);
+}
+
+static void IOS_LogInt(int value)
+{
+    char out[16];
+    char digits[16];
+    int len = 0;
+    int count = 0;
+    unsigned magnitude;
+    if (value < 0) {
+        out[len++] = '-';
+        magnitude = (unsigned)(-(value + 1)) + 1u;
+    } else {
+        magnitude = (unsigned)value;
+    }
+    do {
+        digits[count++] = (char)('0' + (magnitude % 10u));
+        magnitude /= 10u;
+    } while (magnitude != 0);
+    while (count > 0)
+        out[len++] = digits[--count];
+    IOS_LogRawSize(out, (size_t)len);
+}
+
+static const char *IOS_SignalName(int sig)
+{
+    switch (sig) {
+    case SIGSEGV: return "SIGSEGV";
+    case SIGBUS:  return "SIGBUS";
+    case SIGABRT: return "SIGABRT";
+    case SIGILL:  return "SIGILL";
+    case SIGFPE:  return "SIGFPE";
+    default:      return "UNKNOWN";
+    }
+}
+
+// Human-readable si_code for the faults that matter on arm64/iOS. The library
+// constants are only referenced when the SDK exposes them.
+static const char *IOS_SignalCodeName(int sig, int code)
+{
+    switch (sig) {
+    case SIGBUS:
+        switch (code) {
+#ifdef BUS_ADRALN
+        case BUS_ADRALN: return "BUS_ADRALN (unaligned address access)";
+#endif
+#ifdef BUS_ADRERR
+        case BUS_ADRERR: return "BUS_ADRERR (nonexistent physical address)";
+#endif
+#ifdef BUS_OBJERR
+        case BUS_OBJERR: return "BUS_OBJERR (object-specific hardware error)";
+#endif
+        default: return "";
+        }
+    case SIGSEGV:
+        switch (code) {
+#ifdef SEGV_MAPERR
+        case SEGV_MAPERR: return "SEGV_MAPERR (address not mapped)";
+#endif
+#ifdef SEGV_ACCERR
+        case SEGV_ACCERR: return "SEGV_ACCERR (invalid permissions)";
+#endif
+        default: return "";
+        }
+    default:
+        return "";
+    }
+}
+
+// Alternate signal stack: a stack-overflow SIGSEGV/SIGBUS leaves the normal
+// stack unusable, so the handler (and backtrace) run somewhere else.
+static char gIOSSignalStack[64 * 1024] __attribute__((aligned(16)));
+// Set while the handler runs; a fault inside the handler then exits instead of
+// recursing forever.
+static volatile sig_atomic_t gIOSCrashHandlerActive = 0;
+
+// Writes the signal, fault code/address and the interrupted arm64 registers,
+// then a backtrace, using only async-signal-safe calls (write, backtrace,
+// backtrace_symbols_fd). backtrace() frequently returns 0 frames on iOS/arm64
+// (no frame pointers, unwinding through a signal frame), so the PC/LR/SP/FP
+// from ucontext are written first and are the reliable part of the dump.
+static void IOS_CrashHandler(int sig, siginfo_t *info, void *ucontext)
+{
+    if (gIOSCrashHandlerActive) {
+        // A second fault while logging: leave immediately rather than risk a
+        // re-entrant crash on a half-written log.
+        _exit(128 + sig);
+    }
+    gIOSCrashHandlerActive = 1;
 
     IOS_LogRaw("\n[ios] *** fatal signal: ");
-    IOS_LogRaw(signame);
-    IOS_LogRaw(" ***\n[ios] backtrace:\n");
+    IOS_LogRaw(IOS_SignalName(sig));
+    IOS_LogRaw(" ***\n");
+
+    if (info != __null) {
+        IOS_LogRaw("[ios] si_code=");
+        IOS_LogInt(info->si_code);
+        const char *codeName = IOS_SignalCodeName(sig, info->si_code);
+        if (codeName[0] != '\0') {
+            IOS_LogRaw(" ");
+            IOS_LogRaw(codeName);
+        }
+        IOS_LogRaw("\n[ios] fault address: ");
+        IOS_LogHexU((uintptr_t)info->si_addr);
+        IOS_LogRaw("\n");
+    } else {
+        IOS_LogRaw("[ios] no siginfo (handler installed without SA_SIGINFO)\n");
+    }
+
+#if defined(IOS_HAVE_UCONTEXT) && defined(__APPLE__) && defined(__arm64__)
+    {
+        ucontext_t *uc = (ucontext_t *)ucontext;
+        if (uc != __null && uc->uc_mcontext != __null) {
+            IOS_LogRaw("[ios] pc=");
+            IOS_LogHexU((uintptr_t)uc->uc_mcontext->__ss.__pc);
+            IOS_LogRaw(" lr=");
+            IOS_LogHexU((uintptr_t)uc->uc_mcontext->__ss.__lr);
+            IOS_LogRaw(" sp=");
+            IOS_LogHexU((uintptr_t)uc->uc_mcontext->__ss.__sp);
+            IOS_LogRaw(" fp=");
+            IOS_LogHexU((uintptr_t)uc->uc_mcontext->__ss.__fp);
+            IOS_LogRaw("\n");
+        } else {
+            IOS_LogRaw("[ios] no ucontext registers available\n");
+        }
+    }
+#else
+    (void)ucontext;
+    IOS_LogRaw("[ios] register dump not available on this architecture\n");
+#endif
+
+    IOS_LogRaw("[ios] backtrace:\n");
 
     // 128 frames is more than enough to identify a reVC call site.
 #if defined(IOS_HAVE_EXECINFO)
     void *frames[128];
     const int count = backtrace(frames, 128);
     const int fd = (gIOSLogFd >= 0) ? gIOSLogFd : STDERR_FILENO;
-    if (count > 0)
+    if (count > 0) {
         backtrace_symbols_fd(frames, count, fd);
-    else
-        IOS_LogRaw("[ios] backtrace unavailable\n");
+    } else {
+        IOS_LogRaw("[ios] backtrace returned 0 frames - use pc/lr/sp above\n");
+    }
 #else
     IOS_LogRaw("[ios] backtrace support unavailable in this SDK\n");
 #endif
@@ -314,10 +464,20 @@ static void IOS_InstallCrashHandlers(void)
 {
     struct sigaction action;
     memset(&action, 0, sizeof(action));
-    action.sa_handler = IOS_CrashHandler;
+    action.sa_sigaction = IOS_CrashHandler;
     sigemptyset(&action.sa_mask);
-    // No SA_RESTART: these signals mean the process is going down.
-    action.sa_flags = 0;
+    // SA_SIGINFO: the handler receives siginfo_t (fault address/code) and the
+    // interrupted ucontext (PC/LR/SP/FP); SA_ONSTACK: run on the alternate
+    // signal stack so a stack-overflow fault can still be logged.
+    action.sa_flags = SA_SIGINFO | SA_ONSTACK;
+
+    stack_t altStack;
+    memset(&altStack, 0, sizeof(altStack));
+    altStack.ss_sp = gIOSSignalStack;
+    altStack.ss_size = sizeof(gIOSSignalStack);
+    altStack.ss_flags = 0;
+    if (sigaltstack(&altStack, __null) != 0)
+        IOS_Logf("[ios] sigaltstack failed: errno %d\n", errno);
 
     static const int kSignalList[] = { SIGSEGV, SIGBUS, SIGABRT, SIGILL,
                                        SIGFPE };
