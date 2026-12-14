@@ -186,6 +186,19 @@ function(reVC_platform_target target)
             COMMENT "Copying gamefiles into the iOS app bundle")
     endif()
 
+    # Home Screen icon: loose PNGs in the bundle root, referenced by
+    # CFBundleIconFiles/CFBundleIcons in Info.plist.in. The bundle has no asset
+    # catalog, so the script copies (or sips-generates) the standard sizes next
+    # to the executable. It is idempotent, so the CI packaging step runs it
+    # again after stripping Resources.
+    set(app_icon_script "${CMAKE_CURRENT_LIST_DIR}/generate-app-icons.sh")
+    if(APPLE AND EXISTS "${app_icon_script}")
+        add_custom_command(TARGET ${target} POST_BUILD
+            COMMAND /bin/sh "${app_icon_script}"
+                "$<TARGET_BUNDLE_CONTENT_DIR:${target}>"
+            COMMENT "Installing the iOS Home Screen app icon")
+    endif()
+
     if(${PROJECT}_INSTALL)
         install(TARGETS ${target} BUNDLE DESTINATION ".")
     endif()

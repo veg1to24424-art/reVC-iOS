@@ -1,2 +1,6 @@
 sdk/* linguist-vendored
 vendor/* linguist-vendored
+
+# Shell scripts are executed by /bin/sh on the macOS CI runner (and on macOS
+# build hosts); they must keep LF endings even on a Windows checkout.
+cmake/ios/*.sh text eol=lf

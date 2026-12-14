@@ -49,14 +49,39 @@
 #include <stdint.h>
 // ucontext_t / uc_mcontext: gives the interrupted PC/LR/SP/FP when backtrace()
 // cannot unwind (it commonly returns 0 frames through an arm64 signal frame).
-// The type normally lives in <ucontext.h>; fall back to <sys/ucontext.h> and
-// finally skip the register dump if neither is shipped.
+//
+// Apple's public <ucontext.h> is wrapped in
+//   #error The deprecated ucontext routines require _XOPEN_SOURCE to be defined
+// (iPhoneOS 26.5 SDK, ucontext.h:51), and it only exposes ucontext_t when
+// _XOPEN_SOURCE is set. <sys/ucontext.h> is the very header <ucontext.h>
+// includes in that case -- same ucontext_t, same arm64 __darwin_mcontext64 --
+// but without the deprecated getcontext()/swapcontext() prototypes and without
+// the feature-test-macro requirement, so prefer it. <ucontext.h> is still used
+// as a fallback with _XOPEN_SOURCE defined just for that one include (and
+// removed again immediately, so no other header in this TU sees it), and the
+// private type headers are the last resort. Without any of the three the crash
+// handler simply skips the register dump.
 #if defined(__has_include)
-#  if __has_include(<ucontext.h>)
-#    include <ucontext.h>
+#  if __has_include(<sys/ucontext.h>)
+#    include <sys/ucontext.h>          /* ucontext_t + arm64 mcontext */
 #    define IOS_HAVE_UCONTEXT 1
-#  elif __has_include(<sys/ucontext.h>)
-#    include <sys/ucontext.h>
+#  elif __has_include(<ucontext.h>)
+#    if !defined(_XOPEN_SOURCE)
+#      define IOS_UCONTEXT_DEFINED_XOPEN 1
+#      define _XOPEN_SOURCE 600
+#    elif _XOPEN_SOURCE < 500
+#      undef _XOPEN_SOURCE
+#      define _XOPEN_SOURCE 600
+#    endif
+#    include <ucontext.h>              /* pulls in <sys/ucontext.h> */
+#    if defined(IOS_UCONTEXT_DEFINED_XOPEN)
+#      undef _XOPEN_SOURCE
+#      undef IOS_UCONTEXT_DEFINED_XOPEN
+#    endif
+#    define IOS_HAVE_UCONTEXT 1
+#  elif __has_include(<sys/_types/_ucontext.h>)
+#    include <sys/_types/_ucontext.h>  /* private: ucontext_t typedef */
+#    include <machine/_mcontext.h>     /* private: __darwin_mcontext64 */
 #    define IOS_HAVE_UCONTEXT 1
 #  endif
 #else
@@ -419,16 +444,33 @@ static void IOS_CrashHandler(int sig, siginfo_t *info, void *ucontext)
 
 #if defined(IOS_HAVE_UCONTEXT) && defined(__APPLE__) && defined(__arm64__)
     {
-        ucontext_t *uc = (ucontext_t *)ucontext;
+        // uc_mcontext is a `mcontext_t` (struct __darwin_mcontext64 *) on arm64;
+        // its __ss member is the __darwin_arm_thread_state64 saved at the fault.
+        // __DARWIN_UNIX03 selects the POSIX spelling (__ss/__pc) that every
+        // current SDK uses; the legacy spelling (ss/pc) keeps a non-UNIX03
+        // build compiling.
+        const ucontext_t *uc = (const ucontext_t *)ucontext;
         if (uc != __null && uc->uc_mcontext != __null) {
+            mcontext_t mc = uc->uc_mcontext;
+#if defined(__DARWIN_UNIX03) && __DARWIN_UNIX03
             IOS_LogRaw("[ios] pc=");
-            IOS_LogHexU((uintptr_t)uc->uc_mcontext->__ss.__pc);
+            IOS_LogHexU((uintptr_t)mc->__ss.__pc);
             IOS_LogRaw(" lr=");
-            IOS_LogHexU((uintptr_t)uc->uc_mcontext->__ss.__lr);
+            IOS_LogHexU((uintptr_t)mc->__ss.__lr);
             IOS_LogRaw(" sp=");
-            IOS_LogHexU((uintptr_t)uc->uc_mcontext->__ss.__sp);
+            IOS_LogHexU((uintptr_t)mc->__ss.__sp);
             IOS_LogRaw(" fp=");
-            IOS_LogHexU((uintptr_t)uc->uc_mcontext->__ss.__fp);
+            IOS_LogHexU((uintptr_t)mc->__ss.__fp);
+#else
+            IOS_LogRaw("[ios] pc=");
+            IOS_LogHexU((uintptr_t)mc->ss.pc);
+            IOS_LogRaw(" lr=");
+            IOS_LogHexU((uintptr_t)mc->ss.lr);
+            IOS_LogRaw(" sp=");
+            IOS_LogHexU((uintptr_t)mc->ss.sp);
+            IOS_LogRaw(" fp=");
+            IOS_LogHexU((uintptr_t)mc->ss.fp);
+#endif
             IOS_LogRaw("\n");
         } else {
             IOS_LogRaw("[ios] no ucontext registers available\n");

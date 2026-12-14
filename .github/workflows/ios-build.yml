@@ -47,10 +47,39 @@ jobs:
 
       - name: Package reVC-iOS.ipa
         run: |
+          set -euo pipefail
+
+          APP_PATH=$(find build-ios -name "reVC.app" -type d -print -quit)
+          if [ -z "$APP_PATH" ]; then
+            echo "::error::reVC.app was not produced by the build"
+            exit 1
+          fi
+
+          rm -rf Payload reVC-iOS.ipa iTunesArtwork
           mkdir -p Payload
-          APP_PATH=$(find build-ios -name "reVC.app" -type d | head -n 1)
           cp -R "$APP_PATH" Payload/
-          zip -r reVC-iOS.ipa Payload
+
+          # --- Make the .ipa immediately ready to sign and install ------------
+          # Payload/reVC.app/Resources only holds the CMake-copied LICENSE and
+          # gamefiles, and iOS never reads them: the GTA VC assets are copied
+          # into the app's Documents folder through the Files app instead.
+          # PkgInfo is a classic Mac OS artefact, and a stale _CodeSignature
+          # would only be invalidated by re-signing. All three are removed here
+          # so the downloaded .ipa needs no manual unzipping or repacking.
+          rm -rf "Payload/reVC.app/Resources"
+          rm -f  "Payload/reVC.app/PkgInfo"
+          rm -rf "Payload/reVC.app/_CodeSignature"
+
+          # --- Home Screen icon (loose PNGs, no asset catalog) ---------------
+          # Same script the CMake POST_BUILD step runs; re-running it after the
+          # cleanup guarantees the icon files are in the bundle that ships.
+          /bin/sh cmake/ios/generate-app-icons.sh "Payload/reVC.app"
+          cp res/images/ios/AppIcon1024.png iTunesArtwork
+
+          zip -r -q reVC-iOS.ipa Payload iTunesArtwork
+
+          echo "Packaged reVC-iOS.ipa ($(du -h reVC-iOS.ipa | cut -f1))"
+          unzip -l reVC-iOS.ipa
 
       - name: Upload reVC-iOS.ipa artifact
         uses: actions/upload-artifact@v4

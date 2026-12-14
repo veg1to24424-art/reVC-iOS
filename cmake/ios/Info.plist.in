@@ -23,6 +23,39 @@
 	<key>NSHumanReadableCopyright</key>
 	<string>${MACOSX_BUNDLE_COPYRIGHT}</string>
 
+	<!-- Home Screen icon. There is no asset catalog in this port, so the icons
+	     are loose PNGs in the bundle root (installed by
+	     cmake/ios/generate-app-icons.sh) and referenced by name here. Do NOT add
+	     CFBundleIconName without an Assets.car: SpringBoard would then look for
+	     the catalog entry and fall back to a blank icon. -->
+	<key>CFBundleIconFiles</key>
+	<array>
+		<string>AppIcon60x60</string>
+		<string>AppIcon76x76</string>
+		<string>AppIcon83.5x83.5</string>
+	</array>
+	<key>CFBundleIcons</key>
+	<dict>
+		<key>CFBundlePrimaryIcon</key>
+		<dict>
+			<key>CFBundleIconFiles</key>
+			<array>
+				<string>AppIcon60x60</string>
+			</array>
+		</dict>
+	</dict>
+	<key>CFBundleIcons~ipad</key>
+	<dict>
+		<key>CFBundlePrimaryIcon</key>
+		<dict>
+			<key>CFBundleIconFiles</key>
+			<array>
+				<string>AppIcon76x76</string>
+				<string>AppIcon83.5x83.5</string>
+			</array>
+		</dict>
+	</dict>
+
 	<key>LSRequiresIPhoneOS</key>
 	<true/>
 	<!-- Expose the app's Documents folder (GTA VC assets, saves) in Files.app. -->
