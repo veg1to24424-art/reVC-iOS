@@ -177,6 +177,12 @@ CPopulation::LoadPedGroups()
 	CFileMgr::ChangeDir("\\DATA\\");
 	fd = CFileMgr::OpenFile("PEDGRP.DAT", "r");
 	CFileMgr::ChangeDir("\\");
+
+	if(fd == 0){
+		debug("[ios] [init] Population: PEDGRP.DAT missing/empty; skipping ped groups\n");
+		return;
+	}
+
 	while (CFileMgr::ReadLine(fd, line, sizeof(line))) {
 		int end;
 		// find end of line

@@ -22,6 +22,10 @@ CDirectory::ReadDirFile(const char *filename)
 	DirectoryInfo dirinfo;
 
 	fd = CFileMgr::OpenFile(filename, "rb");
+	if(fd == 0){
+		debug("[ios] [init] Directory: %s missing/empty; skipping\n", filename);
+		return;
+	}
 	while(CFileMgr::Read(fd, (char*)&dirinfo, sizeof(dirinfo)))
 		AddItem(dirinfo);
 	CFileMgr::CloseFile(fd);
@@ -33,6 +37,10 @@ CDirectory::WriteDirFile(const char *filename)
 	int fd;
 	size_t n;
 	fd = CFileMgr::OpenFileForWriting(filename);
+	if(fd == 0){
+		debug("[ios] [init] Directory: failed to open %s for writing\n", filename);
+		return false;
+	}
 	n = CFileMgr::Write(fd, (char*)entries, numEntries*sizeof(DirectoryInfo));
 	CFileMgr::CloseFile(fd);
 	return n == numEntries*sizeof(DirectoryInfo);

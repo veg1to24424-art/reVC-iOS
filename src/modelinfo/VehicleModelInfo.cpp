@@ -995,6 +995,11 @@ CVehicleModelInfo::LoadVehicleColours(void)
 	fd = CFileMgr::OpenFile("CARCOLS.DAT", "r");
 	CFileMgr::ChangeDir("\\");
 
+	if(fd == 0){
+		debug("[ios] [init] VehicleModelInfo: CARCOLS.DAT missing/empty; skipping vehicle colours\n");
+		return;
+	}
+
 	for(i = 0; i < 256; i++)
 		ms_colourTextureTable[i] = nil;
 
