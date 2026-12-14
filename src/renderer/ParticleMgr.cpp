@@ -24,38 +24,68 @@ void cParticleSystemMgr::Initialise()
 void cParticleSystemMgr::LoadParticleData()
 {
 	CFileMgr::SetDir("DATA");
-	CFileMgr::LoadFile(ParticleFilename, work_buff, ARRAY_SIZE(work_buff), "r");
+	ssize_t fileSize = CFileMgr::LoadFile(ParticleFilename, work_buff, ARRAY_SIZE(work_buff), "r");
 	CFileMgr::SetDir("");
 	
+	// The parser below walks work_buff line by line and copies each line into the
+	// fixed `line[500]` stack buffer. It must never look past the bytes that were
+	// actually loaded: work_buff is a shared global, so a missing/empty
+	// PARTICLE.CFG leaves stale data from whichever file was read last, and the
+	// PC data files use CRLF while iOS text mode (mode "r") does *not* translate
+	// "\r\n" into "\n". The old `while(*lineEnd != '\n')` walk (unbounded) followed
+	// by `strncpy(line, ..., lineLength)` into `line[500]` therefore ran off the
+	// buffer and smashed the stack: the observed arm64 SIGBUS (BUS_ADRALN, pc in
+	// libsystem_platform's strncpy/memcpy) right after the CParticle::Initialise
+	// trace line. Bound everything to the loaded length and guard the stack copy.
+	if (fileSize <= 0) {
+#ifdef IOS
+		fprintf(stderr, "[ios] [init] ParticleMgr: DATA/%s missing/empty (ret %d); skipping the particle config\n",
+		        ParticleFilename, (int)fileSize);
+		fflush(stderr);
+#endif
+		work_buff[0] = '\0';
+		return;
+	}
+
+	int32 dataLength = (int32)fileSize;
+	if (dataLength > (int32)ARRAY_SIZE(work_buff) - 1)
+		dataLength = (int32)ARRAY_SIZE(work_buff) - 1;
+	work_buff[dataLength] = '\0';
+
 	tParticleSystemData *entry = nil;
 	int32 type = PARTICLE_FIRST;
 	
 	char *lineStart = (char *)work_buff;
-	char *lineEnd = lineStart + 1;
+	char *bufEnd = (char *)work_buff + dataLength;
+	char *lineEnd;
 	
 	char line[500];
 	char delims[4];
 
-	while ( true )
+	// Bounded by the loaded data, not by an assumed terminating '\n'.
+	while ( lineStart < bufEnd )
 	{
-		ASSERT(lineStart != nil);
-		ASSERT(lineEnd != nil);
-		
-		while ( *lineEnd != '\n' )
+		// Find the end of this line. *lineEnd is dereferenced only while it is
+		// still inside [work_buff, work_buff + dataLength).
+		lineEnd = lineStart;
+		while ( lineEnd < bufEnd && *lineEnd != '\n' )
 			++lineEnd;
 		
 		int32 lineLength = lineEnd - lineStart;
-#ifdef GTA_PS2
-		// CRs are left untouched. we assume every line ends in one
-		lineLength--;
-#endif
-		
-		ASSERT(lineLength < 500);
+		// Drop a trailing CR so CRLF files terminate on ";the end" like LF ones.
+		if ( lineLength > 0 && lineStart[lineLength - 1] == '\r' )
+			--lineLength;
+		// The stack buffer is fixed at 500 bytes; clamp instead of overflowing it.
+		if ( lineLength >= (int32)sizeof(line) )
+			lineLength = (int32)sizeof(line) - 1;
 
-		strncpy(line, lineStart, lineLength);
+		memcpy(line, lineStart, lineLength);
 		
 		line[lineLength] = '\0';
 		
+		// Advance past this line (and its newline) before any possible break.
+		lineStart = (lineEnd < bufEnd) ? lineEnd + 1 : bufEnd;
+
 		if ( !strcmp(line, ";the end") )
 			break;
 		
@@ -67,18 +97,34 @@ void cParticleSystemMgr::LoadParticleData()
 			
 			char *value = strtok(line, delims);
 			
-			ASSERT(value != nil);
-			
+			// A blank/whitespace-only line yields no token. The old ASSERT was
+			// compiled out in release, so feeding NULL to the parser (e.g. into
+			// strcpy for the type name) was a real NULL dereference.
+			if ( value != nil )
 			do
 			{	
+				// Numeric fields need a current entry; skip them if the file put
+				// values before any type name (or after we ran out of slots)
+				// instead of dereferencing a NULL entry / writing out of bounds.
+				if ( entry == nil && param != CFG_PARAM_PARTICLE_TYPE_NAME )
+				{
+					// nothing to store this token into
+				}
+				else
 				switch ( param )
 				{
 					case CFG_PARAM_PARTICLE_TYPE_NAME:
-						ASSERT(type < MAX_PARTICLES);
+						if ( type >= MAX_PARTICLES )
+						{
+							// More particle types than we have slots: drop the
+							// rest instead of indexing m_aParticles out of bounds.
+							entry = nil;
+							break;
+						}
 						entry = &m_aParticles[type];
-						ASSERT(entry != nil);
 						entry->m_Type = (tParticleType)type++;
-						strcpy(entry->m_aName, value);
+						strncpy(entry->m_aName, value, sizeof(entry->m_aName) - 1);
+						entry->m_aName[sizeof(entry->m_aName) - 1] = '\0';
 						break;
 
 					case CFG_PARAM_RENDER_COLOURING_R:
@@ -251,9 +297,5 @@ void cParticleSystemMgr::LoadParticleData()
 		
 			} while ( value != nil );
 		}
-		
-		lineEnd++;
-		lineStart = lineEnd;
-		lineEnd++;
 	}
 }

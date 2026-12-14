@@ -63,7 +63,7 @@ index eb78359..81c6d33 100644
          find_package(OpenGL)
          if(TARGET OpenGL::OpenGL)
 diff --git a/src/gl/gl3device.cpp b/src/gl/gl3device.cpp
-index 6a4c8dd..479af2e 100644
+index 6a4c8dd..25524b3 100644
 --- a/src/gl/gl3device.cpp
 +++ b/src/gl/gl3device.cpp
 @@ -3,6 +3,10 @@
@@ -92,7 +92,43 @@ index 6a4c8dd..479af2e 100644
  const char *shaderDecl310es =
  "#version 310 es\n"
  "#define VSIN(index) layout(location = index) in\n"
-@@ -511,7 +523,12 @@ static GLint filterConvMap_MIP[] = {
+@@ -245,6 +257,10 @@ static int32 activeTexture;
+ static uint32 boundTexture[MAXNUMSTAGES];
+ 
+ static uint32 currentFramebuffer;
++// When non-zero, this is bound instead of the default (0) framebuffer. EAGL has
++// no window-system default framebuffer: the drawable lives in a platform-made
++// FBO, so src/skel/ios.mm exports it here through setScreenFramebuffer().
++static uint32 screenFramebuffer;
+ 
+ static uint32 blendMap[] = {
+ 	GL_ZERO,	// actually invalid
+@@ -489,9 +505,24 @@ bindTexture(uint32 texid)
+ 	return prev;
+ }
+ 
++void
++setScreenFramebuffer(uint32 fbo)
++{
++	screenFramebuffer = fbo;
++	// Force the next bindFramebuffer() to issue the GL bind even if the cache
++	// believes the same target is already current (the EAGL FBO id is stable
++	// across drawable reallocations, but the cache may still hold 0).
++	currentFramebuffer = ~0u;
++}
++
+ void
+ bindFramebuffer(uint32 fbo)
+ {
++	// Substitute the platform's drawable framebuffer for the "default" (0)
++	// framebuffer. On EAGL, 0 is not the visible drawable, so without this every
++	// camera/2D draw would target an incomplete FBO and the screen stayed black.
++	if(fbo == 0 && screenFramebuffer != 0)
++		fbo = screenFramebuffer;
+ 	if(currentFramebuffer != fbo){
+ 		glBindFramebuffer(GL_FRAMEBUFFER, fbo);
+ 		currentFramebuffer = fbo;
+@@ -511,7 +542,12 @@ static GLint filterConvMap_MIP[] = {
  
  static GLint addressConvMap[] = {
  	0, GL_REPEAT, GL_MIRRORED_REPEAT,
@@ -105,7 +141,7 @@ index 6a4c8dd..479af2e 100644
  };
  
  static void
-@@ -1244,7 +1261,10 @@ getFramebufferRect(Raster *frameBuffer)
+@@ -1244,7 +1280,10 @@ getFramebufferRect(Raster *frameBuffer)
  	Rect r;
  	Raster *fb = frameBuffer->parent;
  	if(fb->type == Raster::CAMERA){
@@ -117,7 +153,7 @@ index 6a4c8dd..479af2e 100644
  		SDL_GetWindowSize(glGlobals.window, &r.w, &r.h);
  #else
  		glfwGetFramebufferSize(glGlobals.window, &r.w, &r.h);
-@@ -1406,7 +1426,12 @@ showRaster(Raster *raster, uint32 flags)
+@@ -1406,7 +1445,12 @@ showRaster(Raster *raster, uint32 flags)
  //	glViewport(raster->offsetX, raster->offsetY,
  //		raster->width, raster->height);
  
@@ -131,7 +167,7 @@ index 6a4c8dd..479af2e 100644
  	if(flags & Raster::FLIPWAITVSYNCH)
  		SDL_GL_SetSwapInterval(1);
  	else
-@@ -1603,6 +1628,116 @@ stopSDL2(void)
+@@ -1603,6 +1647,116 @@ stopSDL2(void)
  	SDL_DestroyWindow(glGlobals.window);
  	return 1;
  }
@@ -248,7 +284,7 @@ index 6a4c8dd..479af2e 100644
  #else
  
  static void
-@@ -1772,6 +1907,18 @@ stopGLFW(void)
+@@ -1772,6 +1926,18 @@ stopGLFW(void)
  static int
  initOpenGL(void)
  {
@@ -267,7 +303,7 @@ index 6a4c8dd..479af2e 100644
  /*
  	// this only works from 3.0 onward,
  	// but luckily GLAD has already taken care of extensions for us
-@@ -1788,14 +1935,25 @@ initOpenGL(void)
+@@ -1788,14 +1954,25 @@ initOpenGL(void)
  //		printf("%d %s\n", i, ext);
  	}
  */
@@ -294,7 +330,7 @@ index 6a4c8dd..479af2e 100644
  		else
  			shaderDecl = shaderDecl100es;
  	}else{
-@@ -1805,6 +1963,17 @@ initOpenGL(void)
+@@ -1805,6 +1982,17 @@ initOpenGL(void)
  			shaderDecl = shaderDecl120;
  	}
  
@@ -312,7 +348,7 @@ index 6a4c8dd..479af2e 100644
  #ifndef RW_GL_USE_UBOS
  	u_alphaRef = registerUniform("u_alphaRef", UNIFORM_VEC4);
  	u_fogData = registerUniform("u_fogData", UNIFORM_VEC4);
-@@ -1890,9 +2059,24 @@ initOpenGL(void)
+@@ -1890,9 +2078,24 @@ initOpenGL(void)
  	defaultShader_fullLight_noAT = Shader::create(vs_fullLight, fs_noAT);
  	assert(defaultShader_fullLight_noAT);
  
@@ -337,7 +373,7 @@ index 6a4c8dd..479af2e 100644
  	return 1;
  }
  
-@@ -1920,6 +2104,10 @@ termOpenGL(void)
+@@ -1920,6 +2123,10 @@ termOpenGL(void)
  static int
  finalizeOpenGL(void)
  {
@@ -348,7 +384,7 @@ index 6a4c8dd..479af2e 100644
  	return 1;
  }
  
-@@ -2007,6 +2195,105 @@ deviceSystemSDL2(DeviceReq req, void *arg, int32 n)
+@@ -2007,6 +2214,105 @@ deviceSystemSDL2(DeviceReq req, void *arg, int32 n)
  	return 1;
  }
  
@@ -454,7 +490,7 @@ index 6a4c8dd..479af2e 100644
  #else
  
  static int
-@@ -2113,7 +2400,9 @@ Device renderdevice = {
+@@ -2113,7 +2419,9 @@ Device renderdevice = {
  	gl3::im3DRenderPrimitive,
  	gl3::im3DRenderIndexedPrimitive,
  	gl3::im3DEnd,
@@ -742,7 +778,7 @@ index b7c3941..34d1e62 100644
  		}
  
 diff --git a/src/gl/rwgl3.h b/src/gl/rwgl3.h
-index 3275679..36bd15a 100644
+index 3275679..3a028d7 100644
 --- a/src/gl/rwgl3.h
 +++ b/src/gl/rwgl3.h
 @@ -1,4 +1,9 @@
@@ -773,6 +809,15 @@ index 3275679..36bd15a 100644
  	SDL_Window **window;
  	bool32 fullscreen;
  #else
+@@ -209,6 +217,8 @@ bool32 getAlphaBlend(void);
+ bool32 getAlphaTest(void);
+ 
+ void bindFramebuffer(uint32 fbo);
++// Bind the platform drawable FBO in place of the default (0) framebuffer (iOS).
++void setScreenFramebuffer(uint32 fbo);
+ uint32 bindTexture(uint32 texid);
+ 
+ void flushCache(void);
 diff --git a/src/gl/rwgl3impl.h b/src/gl/rwgl3impl.h
 index 6718a60..f6dce35 100644
 --- a/src/gl/rwgl3impl.h

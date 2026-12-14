@@ -900,6 +900,7 @@ struct IOSWidget {
     EAGLContext *_context;
     GLuint       _framebuffer;
     GLuint       _colorRenderbuffer;
+    GLuint       _depthRenderbuffer;   // depth/stencil for the 3D world
     GLint        _backingWidth;
     GLint        _backingHeight;
     IOSOverlay  *_overlay;
@@ -1019,8 +1020,28 @@ struct IOSWidget {
     glGetRenderbufferParameteriv(GL_RENDERBUFFER, GL_RENDERBUFFER_HEIGHT,
                                  &_backingHeight);
 
+    // The EAGL drawable is colour-only, and librw's screen camera (fbo 0) never
+    // attaches its own z-buffer to the drawable FBO, so give this FBO a
+    // depth/stencil renderbuffer; otherwise every 3D draw would run with the
+    // depth test effectively disabled.
+    glGenRenderbuffers(1, &_depthRenderbuffer);
+    if (_depthRenderbuffer == 0) {
+        fprintf(stderr, "[ios] setupGraphics: glGenRenderbuffers(depth) failed\n");
+        return NO;
+    }
+    glBindRenderbuffer(GL_RENDERBUFFER, _depthRenderbuffer);
+    glRenderbufferStorage(GL_RENDERBUFFER, GL_DEPTH24_STENCIL8,
+                          _backingWidth, _backingHeight);
+    // Re-bind the colour renderbuffer: presentRenderbuffer: and any later
+    // renderbufferStorage:fromDrawable: must target the colour buffer.
+    glBindRenderbuffer(GL_RENDERBUFFER, _colorRenderbuffer);
+    glFramebufferRenderbuffer(GL_FRAMEBUFFER, GL_DEPTH_STENCIL_ATTACHMENT,
+                              GL_RENDERBUFFER, _depthRenderbuffer);
+
     if (glCheckFramebufferStatus(GL_FRAMEBUFFER) != GL_FRAMEBUFFER_COMPLETE) {
-        fprintf(stderr, "[ios] screen framebuffer is incomplete\n");
+        fprintf(stderr, "[ios] screen framebuffer is incomplete "
+                        "(color+depth %dx%d)\n",
+                (int)_backingWidth, (int)_backingHeight);
         return NO;
     }
 
@@ -1040,8 +1061,10 @@ struct IOSWidget {
 {
     [_overlay teardown];
     _overlay = nil;
+    if (_depthRenderbuffer) glDeleteRenderbuffers(1, &_depthRenderbuffer);
     if (_colorRenderbuffer) glDeleteRenderbuffers(1, &_colorRenderbuffer);
     if (_framebuffer) glDeleteFramebuffers(1, &_framebuffer);
+    _depthRenderbuffer = 0;
     _colorRenderbuffer = 0;
     _framebuffer = 0;
 }
@@ -1101,6 +1124,17 @@ struct IOSWidget {
     }
     _backingWidth = width;
     _backingHeight = height;
+
+    // Reallocate the depth renderbuffer to the (possibly new) drawable size and
+    // re-attach it; the old storage went away with the colour drawable.
+    if (_depthRenderbuffer != 0) {
+        glBindRenderbuffer(GL_RENDERBUFFER, _depthRenderbuffer);
+        glRenderbufferStorage(GL_RENDERBUFFER, GL_DEPTH24_STENCIL8, width,
+                              height);
+        glBindRenderbuffer(GL_RENDERBUFFER, _colorRenderbuffer);
+        glFramebufferRenderbuffer(GL_FRAMEBUFFER, GL_DEPTH_STENCIL_ATTACHMENT,
+                                  GL_RENDERBUFFER, _depthRenderbuffer);
+    }
 
     if (glCheckFramebufferStatus(GL_FRAMEBUFFER) != GL_FRAMEBUFFER_COMPLETE) {
         fprintf(stderr, "[ios] framebuffer incomplete after the drawable was "
@@ -1707,6 +1741,21 @@ static void *IOS_GameThread(void *arg)
         const int height = (int)view->_backingHeight;
         IOS_Logf("[ios] [game] drawable %dx%d\n", width, height);
 
+        // librw renders into "framebuffer 0". On EAGL that is not the visible
+        // drawable (the usable target is the _framebuffer made in setupGraphics),
+        // so point librw's default framebuffer at it. Without this every camera
+        // and 2D draw went to an incomplete FBO and the screen stayed black even
+        // though the loop presented.
+#if defined(RW_GL3)
+        rw::gl3::setScreenFramebuffer(view->_framebuffer);
+        IOS_Logf("[ios] [init] librw framebuffer 0 -> EAGL FBO %u "
+                 "(colour+depth %dx%d)\n",
+                 (unsigned)view->_framebuffer, width, height);
+#else
+        IOS_Log("[ios] [init] WARNING: RW_GL3 is undefined; librw cannot be "
+                "mapped onto the EAGL drawable framebuffer");
+#endif
+
         // Validate everything RenderWare's GL3 device is going to consume: the
         // view/layer backing store, the current EAGL context and the drawable
         // size. A nil view/layer or a context owned by another thread is the
@@ -1806,12 +1855,15 @@ static void *IOS_GameThread(void *arg)
             gIOSQuitRequested = true;
             return __null;
         }
+        IOS_Log("[ios] [init] IOS_InitialiseGame returned true "
+                "(CGame::Initialise completed, world/player ready)");
         IOS_Log("[ios] [game] stage: game initialised");
 
         bool quit = false;
+        bool presentedAny = false;
         unsigned long frame = 0;
 
-        IOS_Log("[ios] [game] stage: entering the frame loop");
+        IOS_Log("[ios] [loop] entering the frame loop (first frame follows)");
         while (!quit && !gIOSQuitRequested && !RsGlobal.quit) {
             @autoreleasepool {
                 if (gIOSPaused) {
@@ -1850,6 +1902,15 @@ static void *IOS_GameThread(void *arg)
 
                 [view drawTouchControls];
                 [view presentRenderbuffer];
+
+                if (!presentedAny) {
+                    presentedAny = true;
+                    IOS_Logf("[ios] [loop] frame %lu: first frame presented to "
+                             "the EAGL drawable (fbo=%u %dx%d)\n",
+                             frame, (unsigned)view->_framebuffer,
+                             (int)view->_backingWidth,
+                             (int)view->_backingHeight);
+                }
 
                 if (traceFrame)
                     IOS_Logf("[ios] [game] frame %lu: presented (first frames / heartbeat)\n", frame);

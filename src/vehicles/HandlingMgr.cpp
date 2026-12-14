@@ -169,26 +169,33 @@ cHandlingDataMgr::LoadHandlingData(void)
 
 	start = (char*)work_buff;
 	end = start+1;
+	char *bufEnd = (char*)work_buff + handlingSize;
+	if (handlingSize > (ssize_t)sizeof(work_buff) - 1)
+		bufEnd = (char*)work_buff + sizeof(work_buff) - 1;
 	handling = nil;
 	flyingHandling = nil;
 	boatHandling = nil;
 	bikeHandling = nil;
 	keepGoing = 1;
 
-	while(keepGoing){
-		// find end of line
-		while(*end != '\n') end++;
+	while(keepGoing && start < bufEnd){
+		// find end of line (bounded: a truncated file must not walk past
+		// work_buff, and CRLF text must still terminate on ";the end")
+		end = start;
+		while(end < bufEnd && *end != '\n') end++;
 
 		// get line
 		int32 lineLength = end - start;
-#ifdef GTA_PS2
-		// CRs are left untouched. we assume every line ends in one
-		lineLength--;
-#endif
-		strncpy(line, start, lineLength);
+		// Drop a trailing CR so CRLF files terminate on ";the end" like LF ones
+		// (this replaces the old GTA_PS2-only lineLength-- hack).
+		if (lineLength > 0 && start[lineLength - 1] == '\r')
+			lineLength--;
+		// line[] is 201 bytes; never overrun it.
+		if (lineLength >= (int32)sizeof(line))
+			lineLength = (int32)sizeof(line) - 1;
+		memcpy(line, start, lineLength);
 		line[lineLength] = '\0';
-		start = end+1;
-		end = start+1;
+		start = (end < bufEnd) ? end + 1 : bufEnd;
 
 		// yeah, this is kinda crappy
 		if(strcmp(line, ";the end") == 0)

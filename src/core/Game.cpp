@@ -499,6 +499,7 @@ bool CGame::Initialise(const char* datFile)
 	IOS_INIT_STEP("CGame::Initialise: CParticle::Initialise");
 	CParticle::Initialise();
 	POP_MEMID();
+	IOS_INIT_STEP("CGame::Initialise: CParticle::Initialise done");
 
 	PUSH_MEMID(MEMID_ANIMATION);
 	IOS_INIT_STEP("CGame::Initialise: CAnimManager/CCutsceneMgr::Initialise");

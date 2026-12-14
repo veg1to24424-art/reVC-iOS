@@ -64,29 +64,47 @@ CObjectData::Initialise(const char *filename)
 	ms_aObjectInfo[3].m_bCameraToAvoidThisObject = true;
 
 	CFileMgr::SetDir("");
-	CFileMgr::LoadFile(filename, work_buff, sizeof(work_buff), "r");
+	ssize_t objSize = CFileMgr::LoadFile(filename, work_buff, sizeof(work_buff), "r");
+
+	// Everything below is a hand-written scanner over work_buff. Bound it to the
+	// bytes that were actually read: a missing/truncated file (or one with no
+	// '*' terminator) previously walked past the buffer, and the per-line copy
+	// could overrun `line[1024]` (SIGSEGV/SIGBUS during CGame::Initialise).
+	if (objSize <= 0) {
+#ifdef IOS
+		fprintf(stderr, "[ios] [init] CObjectData: %s missing/empty (ret %d); skipping\n",
+		        filename, (int)objSize);
+		fflush(stderr);
+#endif
+		work_buff[0] = '\0';
+		return;
+	}
+	char *bufEnd = (char*)work_buff + objSize;
+	if (objSize > (ssize_t)sizeof(work_buff) - 1)
+		bufEnd = (char*)work_buff + sizeof(work_buff) - 1;
 
 	id = 4;
 	p = (char*)work_buff;
-	while(*p != '*'){
+	while(p < bufEnd && *p != '*'){
 		// skip over white space and comments
-		while(*p == ' ' || *p == '\n' || *p == '\r' || *p == ';')
+		while(p < bufEnd && (*p == ' ' || *p == '\n' || *p == '\r' || *p == ';'))
 			if(*p == ';')
-				while(*p != '\n' && *p != '*')
+				while(p < bufEnd && *p != '\n' && *p != '*')
 					p++;
 			else
 				p++;
 
-		if(*p == '*')
+		if(p >= bufEnd || *p == '*')
 			break;
 
 		// read one line
 		lp = line;
-		while(*p != '\n' && *p != '*'){
+		while(p < bufEnd && *p != '\n' && *p != '*' &&
+		      lp < line + sizeof(line) - 1){
 			*lp++ = *p == ',' ? ' ' : *p;
 			p++;
 		}
-		if(*p == '\n')
+		if(p < bufEnd && *p == '\n')
 			p++;
 #ifdef FIX_BUGS
 		*lp = '\0';	// FIX: game wrote '\n' here
@@ -94,6 +112,10 @@ CObjectData::Initialise(const char *filename)
 		*lp = '\n';
 #endif
 
+		// The ASSERT is compiled out in release; writing past ms_aObjectInfo would
+		// corrupt the globals that follow it.
+		if (id >= NUMOBJECTINFO)
+			break;
 		assert(id < NUMOBJECTINFO);
 		sscanf(line, "%s %f %f %f %f %f %f %f %d %d %d", name,
 			&ms_aObjectInfo[id].m_fMass,
