@@ -76,6 +76,11 @@
 #include "custompipes.h"
 #include "screendroplets.h"
 #include "VarConsole.h"
+#ifdef IOS
+// fcaseopen()/casepath() live here; the iOS splash lookup below probes the
+// known TXD locations (case-insensitively, relative to Documents).
+#include "crossplatform.h"
+#endif
 #ifdef USE_OUR_VERSIONING
 #include "GitSHA1.h"
 #endif
@@ -559,11 +564,79 @@ Terminate3D(void)
 CSprite2d splash;
 int splashTxdId = -1;
 
+#ifdef IOS
+// iOS splash TXDs -----------------------------------------------------------
+// The PC code changes into "TXD\\" with CFileMgr::SetDir() before opening
+// "<name>.txd". On iOS that backslash is not a path separator: casepath() may
+// fail to resolve the directory, chdir() silently leaves the process at the
+// Documents root and librw then only tries ./loadsc0.txd (missing), which used
+// to spin forever in CTxdStore::LoadTxd(). Instead, probe the locations the
+// splash screens actually live in and hand the *relative* path to librw, whose
+// file open goes through casepath() relative to the current directory.
+static bool
+IOS_FindSplashTxd(const char *name, char *path, size_t pathSize)
+{
+	static const char *dirs[] = {
+		"TXD", "txd", "Txd",
+		"MODELS", "models", "Models",
+		""
+	};
+	int i;
+
+	for(i = 0; i < (int)(sizeof(dirs)/sizeof(dirs[0])); i++){
+		int length;
+		if(dirs[i][0] != '\0')
+			length = snprintf(path, pathSize, "%s/%s.txd", dirs[i], name);
+		else
+			length = snprintf(path, pathSize, "%s.txd", name);
+		if(length < 0 || length >= (int)pathSize)
+			continue;
+
+		FILE *file = fcaseopen(path, "rb");
+		if(file){
+			fclose(file);
+			fprintf(stderr, "[ios] [splash] %s.txd found at \"%s\"\n", name, path);
+			fflush(stderr);
+			return true;
+		}
+	}
+
+	fprintf(stderr, "[ios] [splash] %s.txd not found in TXD/, MODELS/ or the "
+		"Documents root; continuing without that splash image\n", name);
+	fflush(stderr);
+	return false;
+}
+
+// One-shot probe table: returns true when this splash name has been probed
+// before and records it otherwise. Re-probing on every LoadingScreen() call
+// during CGame::Initialise() would only repeat the same failure dozens of times.
+static bool
+IOS_SplashAlreadyProbed(const char *name)
+{
+	static char probed[16][32];
+	static int numProbed = 0;
+	int i;
+
+	for(i = 0; i < numProbed; i++)
+		if(strcmp(probed[i], name) == 0)
+			return true;
+
+	if(numProbed < (int)(sizeof(probed)/sizeof(probed[0]))){
+		strncpy(probed[numProbed], name, sizeof(probed[0]) - 1);
+		probed[numProbed][sizeof(probed[0]) - 1] = '\0';
+		numProbed++;
+	}
+	return false;
+}
+#endif
+
 CSprite2d*
 LoadSplash(const char *name)
 {
 	RwTexDictionary *txd;
+#ifndef IOS
 	char filename[140];
+#endif
 	RwTexture *tex = nil;
 
 	if(name == nil)
@@ -576,6 +649,7 @@ LoadSplash(const char *name)
 		tex = RwTexDictionaryFindNamedTexture(txd, name);
 	// if texture is found, splash was already set up below
 
+#ifndef IOS
 	if(tex == nil){
 		CFileMgr::SetDir("TXD\\");
 		sprintf(filename, "%s.txd", name);
@@ -591,6 +665,31 @@ LoadSplash(const char *name)
 		CTxdStore::PopCurrentTxd();
 		CFileMgr::SetDir("");
 	}
+#else
+	if(tex == nil && !IOS_SplashAlreadyProbed(name)){
+		char iosPath[FILEMGR_PATH_SIZE];
+
+		if(IOS_FindSplashTxd(name, iosPath, sizeof(iosPath))){
+			if(splash.m_pTexture)
+				splash.Delete();
+			if(txd)
+				CTxdStore::RemoveTxd(splashTxdId);
+			CTxdStore::LoadTxd(splashTxdId, iosPath);
+			CTxdStore::AddRef(splashTxdId);
+			CTxdStore::PushCurrentTxd();
+			CTxdStore::SetCurrentTxd(splashTxdId);
+			splash.SetTexture(name);
+			CTxdStore::PopCurrentTxd();
+			if(splash.m_pTexture == nil){
+				fprintf(stderr, "[ios] [splash] \"%s\" came from \"%s\" but the "
+					"texture is not inside the TXD\n", name, iosPath);
+				fflush(stderr);
+			}
+		}
+		// Missing or unreadable: the loading screen just stays a black frame
+		// with the progress text, and the name is not probed again.
+	}
+#endif
 
 	return &splash;
 }
@@ -660,11 +759,28 @@ LoadingScreen(const char *str1, const char *str2, const char *splashscreen)
 	splashscreen = "LOADSC0";
 #endif
 
+#ifdef IOS
+	fprintf(stderr, "[ios] [init] LoadingScreen: enter (str1=%s str2=%s splash=%s)\n",
+		str1 ? str1 : "(null)", str2 ? str2 : "(null)",
+		splashscreen ? splashscreen : "(null)");
+	fflush(stderr);
+#endif
 	splash = LoadSplash(splashscreen);
+#ifdef IOS
+	fprintf(stderr, "[ios] [init] LoadingScreen: splash %s -> texture %s\n",
+		splashscreen ? splashscreen : "(null)",
+		splash != nil && splash->m_pTexture != nil ? "loaded" : "missing (plain background)");
+	fflush(stderr);
+#endif
 
 #ifndef GTA_PS2
-	if(RsGlobal.quit)
+	if(RsGlobal.quit){
+#ifdef IOS
+		fprintf(stderr, "[ios] [init] LoadingScreen: RsGlobal.quit, returning without drawing\n");
+		fflush(stderr);
+#endif
 		return;
+	}
 #endif
 
 	if(DoRWStuffStartOfFrame(0, 0, 0, 0, 0, 0, 255)){
@@ -673,6 +789,11 @@ LoadingScreen(const char *str1, const char *str2, const char *splashscreen)
 		CFont::InitPerFrame();
 		DefinedState();
 		RwRenderStateSet(rwRENDERSTATETEXTUREADDRESS, (void*)rwTEXTUREADDRESSCLAMP);
+#ifdef IOS
+		// No splash texture installed: keep the cleared black frame instead of
+		// drawing an untextured (white) quad, and let the progress text show.
+		if(splash != nil && splash->m_pTexture != nil)
+#endif
 		splash->Draw(CRect(0.0f, 0.0f, SCREEN_WIDTH, SCREEN_HEIGHT), CRGBA(255, 255, 255, 255));
 
 		if(str1){
@@ -730,6 +851,10 @@ LoadingScreen(const char *str1, const char *str2, const char *splashscreen)
 		CFont::DrawFonts();
  		DoRWStuffEndOfFrame();
 	}
+#ifdef IOS
+	fprintf(stderr, "[ios] [init] LoadingScreen: returned\n");
+	fflush(stderr);
+#endif
 }
 
 void
@@ -1537,21 +1662,56 @@ Render2dStuffAfterFade(void)
 	POP_RENDERGROUP();
 }
 
+#ifdef IOS
+// Frame-loop tracing --------------------------------------------------------
+// A frozen black screen can mean (a) the frame loop was never reached, (b) the
+// loop spins in one half of the frame, or (c) it draws but the result is black.
+// These flushed [ios] [loop] lines answer that from reVC_ios_log.txt: frames
+// 1-3 log every stage, later frames log a heartbeat every 60 frames so the log
+// stays readable.
+static int IOS_FrameNumber = 0;
+
+static bool
+IOS_TraceThisFrame(void)
+{
+	return IOS_FrameNumber <= 3 || (IOS_FrameNumber % 60) == 0;
+}
+
+static void
+IOS_LoopTrace(const char *stage)
+{
+	fprintf(stderr, "[ios] [loop] frame %d: %s\n", IOS_FrameNumber, stage);
+	fflush(stderr);
+}
+
+#  define IOS_LOOP_STEP(stage) do { if(IOS_TraceThisFrame()) IOS_LoopTrace(stage); } while(0)
+#else
+#  define IOS_LOOP_STEP(stage) ((void)0)
+#endif
+
 void
 Idle(void *arg)
 {
+#ifdef IOS
+	IOS_FrameNumber++;
+	IOS_LOOP_STEP("enter Idle (rsIDLE handled by the iOS frame loop)");
+#endif
 	CTimer::Update();
+	IOS_LOOP_STEP("CTimer::Update done");
 
 	tbInit();
 
 	CSprite2d::InitPerFrame();
 	CFont::InitPerFrame();
+	IOS_LOOP_STEP("sprite/font per-frame setup done");
 
 	PUSH_MEMID(MEMID_GAME_PROCESS);
 	CPointLights::InitPerFrame();
 
 	tbStartTimer(0, "CGame::Process");
+	IOS_LOOP_STEP("CGame::Process enter");
 	CGame::Process();
+	IOS_LOOP_STEP("CGame::Process done");
 	tbEndTimer("CGame::Process");
 	POP_MEMID();
 
@@ -1562,18 +1722,22 @@ Idle(void *arg)
 	if(CGame::bDemoMode && CTimer::GetTimeInMilliseconds() > (3*60 + 30)*1000 && !CCutsceneMgr::IsCutsceneProcessing()){
 		WANT_TO_LOAD = false;
 		FrontEndMenuManager.m_bWantToRestart = true;
+		IOS_LOOP_STEP("demo time limit reached, restart requested (frame not drawn)");
 		return;
 	}
 
 	if(FrontEndMenuManager.m_bWantToRestart || FOUND_GAME_TO_LOAD)
 	{
+		IOS_LOOP_STEP("restart/load pending, frame not drawn");
 		return;
 	}
 	
 	SetLightsWithTimeOfDayColour(Scene.world);
 
-	if(arg == nil)
+	if(arg == nil){
+		IOS_LOOP_STEP("arg == nil, game updated but render skipped");
 		return;
+	}
 
 	PUSH_MEMID(MEMID_RENDER);
 
@@ -1587,6 +1751,7 @@ Idle(void *arg)
 		RsMouseSetPos(&pos);
 #endif
 
+		IOS_LOOP_STEP("in-game render path (menu not active)");
 		tbStartTimer(0, "CnstrRenderList");
 #ifdef PC_WATER
 		CWaterLevel::PreCalcWaterGeometry();
@@ -1599,10 +1764,13 @@ Idle(void *arg)
 #endif
 		CRenderer::ConstructRenderList();
 		tbEndTimer("CnstrRenderList");
+		IOS_LOOP_STEP("CRenderer::ConstructRenderList done");
 
 		tbStartTimer(0, "PreRender");
 		CRenderer::PreRender();
 		tbEndTimer("PreRender");
+		IOS_LOOP_STEP("CRenderer::PreRender done");
+
 
 #ifdef FIX_BUGS
 		RwRenderStateSet(rwRENDERSTATEZWRITEENABLE, (void *)FALSE); // TODO: temp? this fixes OpenGL render but there should be a better place for this
@@ -1622,6 +1790,7 @@ Idle(void *arg)
 		}
 
 		DefinedState();
+		IOS_LOOP_STEP("camera update + horizon begin done");
 
 #ifndef FIX_BUGS
 		RwCameraSetFarClipPlane(Scene.camera, CTimeCycle::GetFarClip());
@@ -1631,6 +1800,7 @@ Idle(void *arg)
 		tbStartTimer(0, "RenderScene");
 		RenderScene();
 		tbEndTimer("RenderScene");
+		IOS_LOOP_STEP("RenderScene done");
 
 #ifdef EXTENDED_PIPELINES
 		CustomPipes::EnvMapRender();
@@ -1656,7 +1826,9 @@ Idle(void *arg)
 		tbStartTimer(0, "Render2dStuff");
 		Render2dStuff();
 		tbEndTimer("Render2dStuff");
+		IOS_LOOP_STEP("Render2dStuff done");
 	}else{
+		IOS_LOOP_STEP("menu/fade render path (menu active or FADE_2)");
 		CDraw::CalculateAspectRatio();
 #ifdef ASPECT_RATIO_SCALE
 		CameraSize(Scene.camera, nil, SCREEN_VIEWWINDOW, SCREEN_ASPECT_RATIO);
@@ -1667,6 +1839,7 @@ Idle(void *arg)
 		RwCameraClear(Scene.camera, &gColourTop, CLEARMODE);
 		if(!RsCameraBeginUpdate(Scene.camera))
 			goto popret;
+		IOS_LOOP_STEP("menu/fade camera begin update done");
 	}
 
 	tbStartTimer(0, "RenderMenus");
@@ -1693,7 +1866,9 @@ Idle(void *arg)
 	if (gbShowTimebars)
 		tbDisplay();
 
+	IOS_LOOP_STEP("menus/2d/fade done, ending the camera frame");
 	DoRWStuffEndOfFrame();
+	IOS_LOOP_STEP("DoRWStuffEndOfFrame done (camera end update + show raster)");
 
 	POP_MEMID();	// MEMID_RENDER
 
@@ -1702,6 +1877,7 @@ Idle(void *arg)
 	return;
 
 popret:	POP_MEMID();	// MEMID_RENDER
+	IOS_LOOP_STEP("frame aborted before drawing (RsCameraBeginUpdate failed)");
 }
 
 void

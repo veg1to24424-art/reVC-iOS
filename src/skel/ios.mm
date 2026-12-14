@@ -1055,7 +1055,8 @@ struct IOSWidget {
 - (void)presentRenderbuffer
 {
     glBindRenderbuffer(GL_RENDERBUFFER, _colorRenderbuffer);
-    [_context presentRenderbuffer:GL_RENDERBUFFER];
+    if (![_context presentRenderbuffer:GL_RENDERBUFFER])
+        IOS_Log("[ios] [game] presentRenderbuffer failed (drawable has no storage?)");
 }
 
 // CAEAGLLayer throws its backing store away when the app is backgrounded or the
@@ -1779,6 +1780,7 @@ static void *IOS_GameThread(void *arg)
         IOS_Log("[ios] [game] stage: game initialised");
 
         bool quit = false;
+        unsigned long frame = 0;
 
         IOS_Log("[ios] [game] stage: entering the frame loop");
         while (!quit && !gIOSQuitRequested && !RsGlobal.quit) {
@@ -1799,6 +1801,14 @@ static void *IOS_GameThread(void *arg)
                         IOS_Log("[ios] [game] FAILED: drawable storage rebuild");
                 }
 
+                // Frames 1-3 log every step, later frames a heartbeat every 60
+                // so a black screen can be told apart from a stalled loop: the
+                // [ios] [loop] lines come from Idle() inside rsIDLE, these
+                // lines bracket that call and the present.
+                const bool traceFrame = frame < 3 || (frame % 60) == 0;
+                if (traceFrame)
+                    IOS_Logf("[ios] [game] frame %lu: bindScreenFramebuffer + rsIDLE\n", frame);
+
                 [view bindScreenFramebuffer];
 
                 RsEventHandler(rsIDLE, (void *)(intptr_t)true);
@@ -1806,8 +1816,15 @@ static void *IOS_GameThread(void *arg)
                 if (RsGlobal.quit)
                     break;
 
+                if (traceFrame)
+                    IOS_Logf("[ios] [game] frame %lu: rsIDLE returned, overlay + present\n", frame);
+
                 [view drawTouchControls];
                 [view presentRenderbuffer];
+
+                if (traceFrame)
+                    IOS_Logf("[ios] [game] frame %lu: presented (first frames / heartbeat)\n", frame);
+                frame++;
             }
         }
 

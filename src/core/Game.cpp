@@ -412,6 +412,10 @@ bool CGame::Initialise(const char* datFile)
 {
 	ResetLoadingScreenBar();
 	strcpy(aDatFile, datFile);
+#ifdef IOS
+	fprintf(stderr, "[ios] [init] CGame::Initialise: enter (datFile=%s)\n", datFile);
+	fflush(stderr);
+#endif
 
 #ifdef GTA_PS2
 	// TODO: upload VU0 collision code here
@@ -560,6 +564,7 @@ bool CGame::Initialise(const char* datFile)
 	CAnimManager::LoadAnimFiles();
 	POP_MEMID();
 
+	IOS_INIT_STEP("CGame::Initialise: CStreaming::LoadInitialWeapons / CPed / CRouteNode / CEventList");
 	CStreaming::LoadInitialWeapons();
 	CStreaming::LoadAllRequestedModels(0);
 	CPed::Initialise();
@@ -571,6 +576,7 @@ bool CGame::Initialise(const char* datFile)
 	IOS_INIT_STEP("CGame::Initialise: CRenderer::Init");
 	LoadingScreen("Loading the Game", "Find big buildings", nil);
 	CRenderer::Init();
+	IOS_INIT_STEP("CGame::Initialise: CRenderer::Init done (radar/weapons/traffic lights/road blocks)");
 
 	LoadingScreen("Loading the Game", "Setup game variables", nil);
 	CRadar::Initialise();
@@ -582,6 +588,7 @@ bool CGame::Initialise(const char* datFile)
 	CRoadBlocks::Init();
 
 	LoadingScreen("Loading the Game", "Setup game variables", nil);
+	IOS_INIT_STEP("CGame::Initialise: CPopulation/Coronas/Shadows/WeaponEffects/Skidmarks/Antennas/Glass/PhoneInfo");
 	CPopulation::Initialise();
 	CWorld::PlayerInFocus = 0;
 	CCoronas::Init();
@@ -603,6 +610,7 @@ bool CGame::Initialise(const char* datFile)
 	POP_MEMID();
 
 	LoadingScreen("Loading the Game", "Setup game variables", nil);
+	IOS_INIT_STEP("CGame::Initialise: CClock/CHeli/CCranes/CMovingThings/CDarkel/CStats/CPacMan/CRubbish/CClouds/CSpecialFX/CRopes/CWaterCannons/CBridge/CGarages");
 	CClock::Initialise(1000);
 	CHeli::InitHelis();
 	CCranes::InitCranes();
@@ -620,6 +628,7 @@ bool CGame::Initialise(const char* datFile)
 
 	LoadingScreen("Loading the Game", "Position dynamic objects", nil);
 	LoadingScreen("Loading the Game", "Initialise vehicle paths", nil);
+	IOS_INIT_STEP("CGame::Initialise: CTrain/Plane/Credits/RecordDataForChase/Replay");
 
 	CTrain::InitTrains();
 	CPlane::InitPlanes();
@@ -628,6 +637,7 @@ bool CGame::Initialise(const char* datFile)
 	CReplay::Init();
 
 	LoadingScreen("Loading the Game", "Start script", nil);
+	IOS_INIT_STEP("CGame::Initialise: CTheScripts::StartTestScript/Process + TheCamera.Process");
 #ifdef PS2_MENU
 	if ( !TheMemoryCard.m_bWantToLoad )
 #endif
@@ -638,6 +648,7 @@ bool CGame::Initialise(const char* datFile)
 	}
 
 	LoadingScreen("Loading the Game", "Load scene", nil);
+	IOS_INIT_STEP("CGame::Initialise: collision-in-memory / CPad::Clear / FindPlayerCoors");
 	CCollision::ms_collisionInMemory = currLevel;
 	for (int i = 0; i < MAX_PADS; i++)
 		CPad::GetPad(i)->Clear(true);
@@ -658,6 +669,11 @@ bool CGame::Initialise(const char* datFile)
 	DMAudio.SetStartingTrackPositions(TRUE);
 	DMAudio.ChangeMusicMode(MUSICMODE_GAME);
 	IOS_INIT_STEP("CGame::Initialise: done");
+#ifdef IOS
+	fprintf(stderr, "[ios] [init] CGame::Initialise: returning true (currLevel=%d currArea=%d)\n",
+		(int)currLevel, (int)currArea);
+	fflush(stderr);
+#endif
 	return true;
 }
 

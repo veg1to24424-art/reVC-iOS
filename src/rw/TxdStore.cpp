@@ -146,9 +146,25 @@ CTxdStore::LoadTxd(int slot, const char *filename)
 #ifdef GTA_PC
 	_rwD3D8TexDictionaryEnableRasterFormatConversion(true);
 #endif
+#ifdef IOS
+	// The PC loop below retries RwStreamOpen() forever because the original game
+	// could wait for the CD to be inserted. On iOS the file either exists or it
+	// never will, so that unbounded retry froze the game thread inside
+	// LoadingScreen() -> LoadSplash() -> CTxdStore::LoadTxd() while librw printed
+	// "Couldn't open file ./loadsc0.txd" over and over (the black screen that
+	// never closed). Fail the load instead and let the caller carry on without
+	// the TXD.
+	stream = RwStreamOpen(rwSTREAMFILENAME, rwSTREAMREAD, filename);
+	if(stream == nil){
+		fprintf(stderr, "[ios] [txd] LoadTxd: cannot open \"%s\" (skipped, continuing)\n", filename);
+		fflush(stderr);
+		return false;
+	}
+#else
 	do
 		stream = RwStreamOpen(rwSTREAMFILENAME, rwSTREAMREAD, filename);
 	while(stream == nil);
+#endif
 	ret = LoadTxd(slot, stream);
 	RwStreamClose(stream, nil);
 	return ret;
